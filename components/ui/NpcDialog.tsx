@@ -2,7 +2,7 @@
 
 import { ArrowLeft, MessageCircle, MessagesSquare, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { findNpc, npcQuestions } from "@/data/npcs";
+import { findNpc, questionsForNpc } from "@/data/npcs";
 import { usePortalStore } from "@/store/usePortalStore";
 
 export function NpcDialog() {
@@ -17,7 +17,8 @@ export function NpcDialog() {
 
   if (!npc) return null;
 
-  const openQuestion = npcQuestions.find((entry) => entry.id === openQuestionId) ?? null;
+  const questions = questionsForNpc(npc);
+  const openQuestion = questions.find((entry) => entry.id === openQuestionId) ?? null;
 
   return (
     <div className="pointer-events-auto fixed inset-0 z-40 flex items-end justify-center px-4 pb-5 sm:items-center sm:pb-0">
@@ -55,7 +56,7 @@ export function NpcDialog() {
           <button
             type="button"
             onClick={closeNpcDialog}
-            aria-label="Close dialogue (Esc or F)"
+            aria-label="Close dialogue (Esc, E or F)"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-300 transition-colors hover:border-white/25 hover:bg-white/[0.09] hover:text-white"
           >
             <X className="h-[18px] w-[18px]" />
@@ -93,7 +94,7 @@ export function NpcDialog() {
               Ask {npc.name}
             </div>
             <div className="mt-2 grid gap-2">
-              {npcQuestions.map((entry) => (
+              {questions.map((entry) => (
                 <button
                   key={entry.id}
                   type="button"
@@ -111,7 +112,7 @@ export function NpcDialog() {
         )}
 
         <div className="mt-5 flex items-center justify-end gap-2 border-t border-white/[0.07] pt-4 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-500">
-          <span className="kbd !h-5 !min-w-5 !text-[9px]">F</span>
+          <span className="kbd !h-5 !min-w-5 !text-[9px]">E</span>
           <span>or</span>
           <span className="kbd !h-5 !min-w-5 !text-[9px]">Esc</span>
           <span>to close</span>

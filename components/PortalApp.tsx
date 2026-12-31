@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ErrorOverlay, type ErrorVariant } from "@/components/ui/ErrorOverlay";
+import { CharacterSelection } from "@/components/ui/CharacterSelection";
 import { Hud } from "@/components/ui/Hud";
 import { InfoPanel } from "@/components/ui/InfoPanel";
 import { NpcDialog } from "@/components/ui/NpcDialog";
@@ -77,7 +78,7 @@ export default function PortalApp() {
       const store = usePortalStore.getState();
 
       if (event.code === "Escape") {
-        if (store.phase === "playing") {
+        if (store.phase === "playing" || store.phase === "select") {
           event.preventDefault();
           store.handleEscape();
         }
@@ -87,7 +88,15 @@ export default function PortalApp() {
       if (store.phase === "welcome") {
         if ((event.code === "Enter" || event.code === "NumpadEnter") && !event.repeat) {
           event.preventDefault();
-          store.startExperience();
+          store.beginCharacterSelect();
+        }
+        return;
+      }
+
+      if (store.phase === "select") {
+        if ((event.code === "Enter" || event.code === "NumpadEnter") && !event.repeat) {
+          event.preventDefault();
+          store.confirmCharacter(store.characterId);
         }
         return;
       }
@@ -107,13 +116,24 @@ export default function PortalApp() {
       }
 
       if (event.code === "KeyE" && !event.repeat) {
-        // E toggles the open information panel: press E again to close it.
+        // E toggles an open panel / dialogue, then interacts with the nearest NPC,
+        // then with the nearest portfolio beacon.
         if (store.activePanel !== null) {
           event.preventDefault();
           store.closePanel();
           return;
         }
-        if (store.isPaused || store.isQuickNavOpen || store.activeNpcId !== null) return;
+        if (store.activeNpcId !== null) {
+          event.preventDefault();
+          store.closeNpcDialog();
+          return;
+        }
+        if (store.isPaused || store.isQuickNavOpen) return;
+        if (store.nearestNpcId) {
+          event.preventDefault();
+          store.openNpcDialog(store.nearestNpcId);
+          return;
+        }
         const point = store.nearestInteractionId
           ? interactionById[store.nearestInteractionId]
           : null;
@@ -170,6 +190,7 @@ export default function PortalApp() {
       )}
 
       {phase === "welcome" && !fatal && <WelcomeScreen />}
+      {phase === "select" && !fatal && <CharacterSelection />}
       {phase === "playing" && !fatal && <Hud />}
 
       {!fatal && (

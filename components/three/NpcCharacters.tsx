@@ -1,45 +1,33 @@
 "use client";
 
-import { useGLTF, useTexture } from "@react-three/drei";
-import { useFrame, useLoader } from "@react-three/fiber";
-import { useRapier } from "@react-three/rapier";
+import { useGLTF } from "@react-three/drei";
+import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { getCharacter, type CharacterDefinition } from "@/data/assets";
 import { npcs, type NpcDefinition } from "@/data/npcs";
-import { WORLD, characterModels, characterSkins } from "@/data/world";
+import { navGrid, type NavPoint } from "@/lib/navigation";
 import { npcRuntime, playerRuntime } from "@/lib/runtime";
-import { clamp, dampAngle } from "@/lib/utils";
+import { clamp, dampAngle, dampFactor } from "@/lib/utils";
 import { usePortalStore } from "@/store/usePortalStore";
 
 /* ------------------------------------------------------------------ */
 /*  Wandering island NPCs                                              */
-/*  Each NPC reuses a Kenney character + outfit + Idle/Walk clips and  */
-/*  roams randomly over the whole map, staying on valid ground.        */
+/*  • Pathfinding: A* over the sampled nav grid (walls, cliffs, water,  */
+/*    house footprints are blocked; doorways and slopes are open).      */
+/*  • Movement: waypoint following with separation steering so NPCs     */
+/*    don't stack on each other, plus idle pauses at destinations.      */
+/*  • Animation: embedded Idle / Walk / Sprint clips; playback speed is */
+/*    proportional to the actual movement speed and cross-fades to idle */
+/*    whenever the NPC stops.                                          */
+/*  • Conversation: freezes movement, faces the player continuously,    */
+/*    then resumes exploring when the dialogue closes.                 */
 /* ------------------------------------------------------------------ */
 
-const NPC_HEIGHT = WORLD.character.height;
-const NPC_TALK_RADIUS = 5.0;
-const ANIM_URLS = [WORLD.character.animations.idle, WORLD.character.animations.walk] as const;
-
-/** Roam area (XZ): the whole island, with a small margin from the respawn edge. */
-const ROAM = {
-  minX: WORLD.respawnBounds.minX + 4,
-  maxX: WORLD.respawnBounds.maxX - 4,
-  minZ: WORLD.respawnBounds.minZ + 4,
-  maxZ: WORLD.respawnBounds.maxZ - 4,
-};
-/** Ground ray starts high above the island and must land inside this height range. */
-const GROUND_RAY_START_Y = 70;
-const GROUND_RAY_MAX = 140;
-const GROUND_MIN_Y = -12;
-const GROUND_MAX_Y = 32;
-/** Largest height change an NPC can take in one step before it turns back. */
-const MAX_STEP_HEIGHT = 2.2;
-
-type RapierWorld = ReturnType<typeof useRapier>["world"];
-type RapierApi = ReturnType<typeof useRapier>["rapier"];
+const NPC_TALK_RADIUS = 4.8;
+const WALK_CADENCE = 2.2;
+const RUN_CADENCE = 4.4;
 
 function hashSeed(text: string): number {
   let hash = 2166136261;
@@ -48,6 +36,17 @@ function hashSeed(text: string): number {
     hash = Math.imul(hash, 16777619);
   }
   return hash >>> 0;
+}
+
+function makeRng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function makeNameTexture(name: string): THREE.CanvasTexture {
@@ -78,49 +77,49 @@ function makeNameTexture(name: string): THREE.CanvasTexture {
   return texture;
 }
 
-/** Returns the ground Y under (x, z), or null when there is no valid ground there. */
-function groundYAt(world: RapierWorld, rapier: RapierApi, x: number, z: number): number | null {
-  const ray = new rapier.Ray(
-    { x, y: GROUND_RAY_START_Y, z },
-    { x: 0, y: -1, z: 0 },
+function findClip(animations: THREE.AnimationClip[], name: string | undefined) {
+  if (!name || animations.length === 0) return null;
+  const lower = name.toLowerCase();
+  return (
+    animations.find((clip) => clip.name.toLowerCase() === lower) ??
+    animations.find((clip) => clip.name.toLowerCase().includes(lower)) ??
+    null
   );
-  const exclude = playerRuntime.colliderHandle;
-  const hit = world.castRay(
-    ray,
-    GROUND_RAY_MAX,
-    true,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    (collider) => collider.handle !== exclude,
-  );
-  if (!hit) return null;
-  const y = GROUND_RAY_START_Y - hit.timeOfImpact;
-  if (y < GROUND_MIN_Y || y > GROUND_MAX_Y) return null;
-  return y;
+}
+
+interface NpcMemory {
+  rng: () => number;
+  placed: boolean;
+  x: number;
+  y: number;
+  z: number;
+  facing: number;
+  targetFacing: number;
+  path: NavPoint[] | null;
+  pathIndex: number;
+  state: "idle" | "walk" | "run";
+  wait: number;
+  currentSpeed: number;
+  wasTalking: boolean;
+  stuckTime: number;
+  lastX: number;
+  lastZ: number;
+  weights: { idle: number; walk: number; run: number };
 }
 
 function Npc({ definition }: { definition: NpcDefinition }) {
-  const { world, rapier } = useRapier();
-  const modelOption =
-    characterModels.find((option) => option.id === definition.model) ?? characterModels[0];
-  const skinOption =
-    characterSkins.find((option) => option.id === definition.skin) ?? characterSkins[0];
-  const gltf = useGLTF(modelOption.url);
-  const skinTexture = useTexture(skinOption.url);
-  const animationGltfs = useLoader(GLTFLoader, ANIM_URLS as unknown as string[]) as GLTF[];
+  const character: CharacterDefinition = useMemo(
+    () => getCharacter(definition.characterId),
+    [definition.characterId],
+  );
+  const gltf = useGLTF(character.modelUrl);
 
   const { visual, materials } = useMemo(() => {
     const root = cloneSkeleton(gltf.scene);
     root.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(root);
     const rawHeight = Math.max(0.001, bounds.max.y - bounds.min.y);
-    const scale = NPC_HEIGHT / rawHeight;
-
-    skinTexture.colorSpace = THREE.SRGBColorSpace;
-    skinTexture.anisotropy = 4;
-    skinTexture.needsUpdate = true;
+    const scale = character.height / rawHeight;
 
     const cloned: THREE.Material[] = [];
     root.traverse((object) => {
@@ -133,10 +132,9 @@ function Npc({ definition }: { definition: NpcDefinition }) {
         Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
       ) as THREE.MeshStandardMaterial;
       const material = source.clone();
-      material.map = skinTexture;
-      material.color.set("#ffffff");
-      material.roughness = 0.65;
-      material.metalness = 0.04;
+      if (material.map) material.map.colorSpace = THREE.SRGBColorSpace;
+      material.roughness = 0.7;
+      material.metalness = 0.03;
       material.needsUpdate = true;
       mesh.material = material;
       cloned.push(material);
@@ -145,9 +143,9 @@ function Npc({ definition }: { definition: NpcDefinition }) {
     const wrapper = new THREE.Group();
     wrapper.add(root);
     root.scale.setScalar(scale);
-    root.position.y = -bounds.min.y * scale;
+    root.position.y = -bounds.min.y * scale + character.groundOffset;
     return { visual: wrapper, materials: cloned };
-  }, [gltf, skinTexture]);
+  }, [gltf, character]);
 
   useEffect(
     () => () => {
@@ -160,81 +158,88 @@ function Npc({ definition }: { definition: NpcDefinition }) {
   useEffect(() => () => nameTexture.dispose(), [nameTexture]);
 
   const { mixer, actions } = useMemo(() => {
-    const pick = (entry: GLTF | undefined): THREE.AnimationClip | null => {
-      if (!entry || entry.animations.length === 0) return null;
-      return entry.animations.reduce((longest, clip) =>
-        clip.duration > longest.duration ? clip : longest,
-      );
-    };
+    const names = character.embeddedAnimations ?? { idle: "idle", walk: "walk", run: "sprint" };
     const newMixer = new THREE.AnimationMixer(visual);
-    const idleClip = pick(animationGltfs[0]);
-    const walkClip = pick(animationGltfs[1]);
-    const idle = idleClip ? newMixer.clipAction(idleClip) : null;
-    const walk = walkClip ? newMixer.clipAction(walkClip) : null;
-    idle?.setLoop(THREE.LoopRepeat, Infinity).play();
-    walk?.setLoop(THREE.LoopRepeat, Infinity);
-    if (walk) {
-      walk.play();
-      walk.setEffectiveWeight(0);
-    }
-    return { mixer: newMixer, actions: { idle, walk } };
-  }, [visual, animationGltfs]);
+    const idleClip = findClip(gltf.animations, names.idle);
+    const walkClip = findClip(gltf.animations, names.walk);
+    const runClip = findClip(gltf.animations, names.run);
+    const make = (clip: THREE.AnimationClip | null) => {
+      if (!clip) return null;
+      const action = newMixer.clipAction(clip);
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.play();
+      action.setEffectiveWeight(0);
+      return action;
+    };
+    const idle = make(idleClip);
+    const walk = make(walkClip);
+    const run = make(runClip);
+    idle?.setEffectiveWeight(1);
+    return { mixer: newMixer, actions: { idle, walk, run } };
+  }, [visual, gltf, character]);
 
-  useEffect(
-    () => () => {
+  // Start the clips on mount and restart them after React StrictMode's dev
+  // mount/cleanup cycle (which calls stopAllAction and would freeze the NPC).
+  useEffect(() => {
+    const idleAction = actions.idle ?? actions.walk ?? actions.run;
+    for (const key of ["idle", "walk", "run"] as const) {
+      const action = actions[key];
+      if (!action) continue;
+      action.reset().setEffectiveWeight(key === "idle" || !actions.idle ? 1 : 0).play();
+    }
+    idleAction?.play();
+    return () => {
       mixer.stopAllAction();
-    },
-    [mixer],
-  );
+    };
+  }, [mixer, actions]);
 
   const groupRef = useRef<THREE.Group>(null);
-  const memoryRef = useRef({
-    seed: hashSeed(definition.id) || 1,
+  const memoryRef = useRef<NpcMemory>({
+    rng: makeRng(hashSeed(definition.id) || 1),
     placed: false,
     x: 0,
     y: 0,
     z: 0,
-    targetX: 0,
-    targetZ: 0,
-    wait: 0.4 + (hashSeed(definition.id) % 100) / 60,
     facing: 0,
     targetFacing: 0,
-    blend: 0,
+    path: null,
+    pathIndex: 0,
+    state: "idle",
+    wait: 0.4,
+    currentSpeed: 0,
+    wasTalking: false,
+    stuckTime: 0,
+    lastX: 0,
+    lastZ: 0,
+    weights: { idle: 1, walk: 0, run: 0 },
   });
 
-  /** Deterministic LCG so the walk pattern is stable between renders. */
-  const random = (memory: typeof memoryRef.current) => {
-    memory.seed = (Math.imul(memory.seed, 1664525) + 1013904223) >>> 0;
-    return memory.seed / 4294967296;
-  };
-
-  /** Pick a random valid ground point anywhere on the map as the next target. */
-  const chooseTarget = (memory: typeof memoryRef.current) => {
-    for (let attempt = 0; attempt < 32; attempt += 1) {
-      const x = ROAM.minX + random(memory) * (ROAM.maxX - ROAM.minX);
-      const z = ROAM.minZ + random(memory) * (ROAM.maxZ - ROAM.minZ);
-      const y = groundYAt(world, rapier, x, z);
-      if (y === null) continue;
-      memory.targetX = x;
-      memory.targetZ = z;
-      return true;
-    }
-    return false;
-  };
-
-  /** Find a random valid ground point on the map and place the NPC there. */
-  const placeRandom = (memory: typeof memoryRef.current) => {
-    for (let attempt = 0; attempt < 48; attempt += 1) {
-      const x = ROAM.minX + random(memory) * (ROAM.maxX - ROAM.minX);
-      const z = ROAM.minZ + random(memory) * (ROAM.maxZ - ROAM.minZ);
-      const y = groundYAt(world, rapier, x, z);
-      if (y === null) continue;
-      memory.x = x;
-      memory.y = y;
-      memory.z = z;
-      memory.targetX = x;
-      memory.targetZ = z;
-      memory.placed = true;
+  const choosePath = (m: NpcMemory, forceLong = false): boolean => {
+    if (!navGrid.ready) return false;
+    // Try a few targets: some open cells can be cut off by walls / narrow gaps.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const target = navGrid.randomWalkablePoint(
+        m.rng,
+        forceLong ? { x: m.x, z: m.z, minDist: 14 } : undefined,
+      );
+      if (!target) continue;
+      const path = navGrid.findPath(m.x, m.z, target.x, target.z);
+      if (!path || path.length === 0) continue;
+      let length = 0;
+      let px = m.x;
+      let pz = m.z;
+      for (const point of path) {
+        length += Math.hypot(point.x - px, point.z - pz);
+        px = point.x;
+        pz = point.z;
+      }
+      if (length < 1.2) continue;
+      m.path = path;
+      m.pathIndex = path.length > 1 ? 1 : 0;
+      m.state = length > 26 ? "run" : "walk";
+      m.stuckTime = 0;
+      m.lastX = m.x;
+      m.lastZ = m.z;
       return true;
     }
     return false;
@@ -243,72 +248,190 @@ function Npc({ definition }: { definition: NpcDefinition }) {
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
     const m = memoryRef.current;
+    const store = usePortalStore.getState();
+    const talking = store.activeNpcId === definition.id;
 
     if (!m.placed) {
-      if (!placeRandom(m)) return;
-      chooseTarget(m);
+      if (!navGrid.ready) return;
+      const spot = navGrid.randomWalkablePoint(m.rng);
+      if (!spot) return;
+      m.x = spot.x;
+      m.y = spot.y;
+      m.z = spot.z;
+      m.placed = true;
+      m.wait = 0.3 + m.rng() * 1.5;
+      m.facing = m.rng() * Math.PI * 2;
+      m.targetFacing = m.facing;
     }
 
     let moving = false;
+    let speed = 0;
+    let mode: "idle" | "walk" | "run" = "idle";
+    const frozen = store.phase === "loading";
 
-    if (m.wait > 0) {
-      m.wait = Math.max(0, m.wait - delta);
+    if (talking) {
+      // Face the player continuously while the conversation is open.
+      if (!m.wasTalking) m.wasTalking = true;
+      m.targetFacing = Math.atan2(playerRuntime.x - m.x, playerRuntime.z - m.z);
+      m.state = "idle";
     } else {
-      const dx = m.targetX - m.x;
-      const dz = m.targetZ - m.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 0.2) {
-        if (chooseTarget(m)) {
-          m.wait = 0.8 + ((m.seed % 1000) / 1000) * 2.2;
-        } else {
-          m.wait = 0.5;
+      if (m.wasTalking) {
+        // Conversation closed: resume exploring after a short beat.
+        m.wasTalking = false;
+        m.wait = 0.5 + m.rng() * 0.6;
+        if (!m.path) choosePath(m, true);
+      }
+
+      if (!frozen && store.phase === "playing") {
+        if (m.wait > 0) {
+          m.wait = Math.max(0, m.wait - delta);
+          m.state = "idle";
+        } else if (!m.path) {
+          if (!choosePath(m, true)) {
+            m.wait = 0.6;
+            m.state = "idle";
+          }
         }
-      } else {
-        const step = Math.min(dist, definition.speed * delta);
-        const nextX = m.x + (dx / dist) * step;
-        const nextZ = m.z + (dz / dist) * step;
-        const groundY = groundYAt(world, rapier, nextX, nextZ);
-        if (groundY === null || Math.abs(groundY - m.y) > MAX_STEP_HEIGHT) {
-          // Cliff, wall or gap ahead: turn around and pick a new random spot.
-          if (!chooseTarget(m)) m.wait = 0.5;
-        } else {
-          moving = true;
-          m.x = nextX;
-          m.z = nextZ;
-          m.y += (groundY - m.y) * clamp(delta * 12, 0, 1);
-          m.targetFacing = Math.atan2(dx, dz);
+
+        if (m.path && m.wait <= 0) {
+          const waypoint = m.path[m.pathIndex];
+          if (!waypoint) {
+            m.path = null;
+            m.state = "idle";
+            m.wait = 1.2 + m.rng() * 3.4;
+          } else {
+            const dx = waypoint.x - m.x;
+            const dz = waypoint.z - m.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 0.34) {
+              m.pathIndex += 1;
+              if (m.pathIndex >= m.path.length) {
+                m.path = null;
+                m.state = "idle";
+                m.wait = 1.4 + m.rng() * 3.6;
+              }
+            } else {
+              // Separation steering: avoid overlapping other NPCs and the player.
+              let pushX = 0;
+              let pushZ = 0;
+              for (const otherId of Object.keys(npcRuntime.positions)) {
+                if (otherId === definition.id) continue;
+                const other = npcRuntime.positions[otherId];
+                const ox = m.x - other.x;
+                const oz = m.z - other.z;
+                const od = Math.hypot(ox, oz);
+                if (od > 0.001 && od < 1.4) {
+                  const weight = ((1.4 - od) / 1.4) * 1.6;
+                  pushX += (ox / od) * weight;
+                  pushZ += (oz / od) * weight;
+                }
+              }
+              {
+                const ox = m.x - playerRuntime.x;
+                const oz = m.z - playerRuntime.z;
+                const od = Math.hypot(ox, oz);
+                if (od > 0.001 && od < 1.0) {
+                  const weight = ((1.0 - od) / 1.0) * 1.8;
+                  pushX += (ox / od) * weight;
+                  pushZ += (oz / od) * weight;
+                }
+              }
+
+              let dirX = dx / dist + pushX;
+              let dirZ = dz / dist + pushZ;
+              const dirLen = Math.hypot(dirX, dirZ) || 1;
+              dirX /= dirLen;
+              dirZ /= dirLen;
+
+              const baseSpeed =
+                m.state === "run"
+                  ? (definition.runSpeed ?? definition.speed * 1.9)
+                  : definition.speed;
+              const crowd = Math.min(1, Math.hypot(pushX, pushZ));
+              speed = baseSpeed * (1 - crowd * 0.45);
+              const step = Math.min(dist, speed * delta);
+              m.x += dirX * step;
+              m.z += dirZ * step;
+              const targetY = waypoint.y;
+              m.y += (targetY - m.y) * dampFactor(12, delta);
+              m.targetFacing = Math.atan2(dirX, dirZ);
+              moving = true;
+              mode = m.state === "run" ? "run" : "walk";
+              m.currentSpeed = speed;
+
+              // Stuck detection → repath.
+              const moved = Math.hypot(m.x - m.lastX, m.z - m.lastZ);
+              if (moved < speed * delta * 0.25) {
+                m.stuckTime += delta;
+                if (m.stuckTime > 1.1) {
+                  m.path = null;
+                  m.stuckTime = 0;
+                  m.wait = 0.25;
+                }
+              } else {
+                m.stuckTime = 0;
+                m.lastX = m.x;
+                m.lastZ = m.z;
+              }
+            }
+          }
         }
       }
     }
+    if (!moving) m.currentSpeed = 0;
 
-    m.facing = dampAngle(m.facing, m.targetFacing, 8, delta);
-    m.blend += ((moving ? 1 : 0) - m.blend) * (1 - Math.exp(-10 * delta));
+    // Smooth facing (fast turn in conversation for eye contact).
+    m.facing = dampAngle(m.facing, m.targetFacing, talking ? 12 : 9, delta);
 
     const group = groupRef.current;
     if (group) {
       group.visible = true;
       group.position.set(m.x, m.y, m.z);
-      group.rotation.y = m.facing + WORLD.character.modelYawOffset;
+      group.rotation.y = m.facing + character.modelYawOffset;
     }
 
-    const walkAction = actions.walk;
-    const idleAction = actions.idle;
-    if (walkAction) walkAction.setEffectiveWeight(clamp(m.blend, 0, 1));
-    if (idleAction) idleAction.setEffectiveWeight(clamp(1 - m.blend, 0, 1));
-    walkAction?.setEffectiveTimeScale(clamp(definition.speed / 2.2, 0.75, 1.15));
+    // Animation weights: idle / walk / run cross-fade with movement.
+    const target = {
+      idle: mode === "idle" ? 1 : 0,
+      walk: mode === "walk" ? 1 : 0,
+      run: mode === "run" ? 1 : 0,
+    };
+    const k = dampFactor(11, delta);
+    m.weights.idle += (target.idle - m.weights.idle) * k;
+    m.weights.walk += (target.walk - m.weights.walk) * k;
+    m.weights.run += (target.run - m.weights.run) * k;
+    actions.idle?.setEffectiveWeight(clamp(m.weights.idle, 0, 1));
+    actions.walk?.setEffectiveWeight(clamp(m.weights.walk, 0, 1));
+    actions.run?.setEffectiveWeight(clamp(m.weights.run, 0, 1));
+    // Cadence follows actual ground speed so feet do not slide.
+    if (actions.walk) {
+      actions.walk.setEffectiveTimeScale(clamp(m.currentSpeed / WALK_CADENCE, 0.6, 1.5));
+    }
+    if (actions.run) {
+      actions.run.setEffectiveTimeScale(clamp(m.currentSpeed / RUN_CADENCE, 0.7, 1.4));
+    }
     mixer.update(delta);
 
     npcRuntime.positions[definition.id] = {
       x: m.x,
       y: m.y,
       z: m.z,
+      facing: m.facing,
+      state: talking ? "talk" : mode,
+      wait: m.wait,
+      pathLen: m.path ? m.path.length : 0,
+      pathIndex: m.pathIndex,
     };
   });
 
   return (
     <group ref={groupRef} visible={false}>
       <primitive object={visual} />
-      <sprite position={[0, NPC_HEIGHT + 0.85, 0]} scale={[2.8, 0.7, 1]} renderOrder={6}>
+      <sprite
+        position={[0, character.height + 0.55, 0]}
+        scale={[2.2, 0.55, 1]}
+        renderOrder={6}
+      >
         <spriteMaterial
           map={nameTexture}
           transparent
@@ -343,7 +466,7 @@ export function NpcCharacters() {
       const dz = playerRuntime.z - pos.z;
       const dy = Math.abs(playerRuntime.y - pos.y);
       const dist = Math.hypot(dx, dz);
-      if (dist <= best && dy < 4.5) {
+      if (dist <= best && dy < 3.2) {
         best = dist;
         nearestId = npc.id;
       }

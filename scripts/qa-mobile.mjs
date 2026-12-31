@@ -51,6 +51,7 @@ const overflow = async () =>
 console.log("welcome overflow", await overflow());
 
 await page.getByRole("button", { name: /Start Exploring/i }).tap();
+await page.getByRole("button", { name: /Enter World/i }).tap();
 await waitFor("playing", (s) => s.phase === "playing" && s.player.grounded);
 await page.waitForTimeout(6500);
 await shot("02-hud");

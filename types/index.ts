@@ -10,7 +10,7 @@ export type SectionId =
   | "achievements"
   | "contact";
 
-export type Phase = "loading" | "welcome" | "playing";
+export type Phase = "loading" | "welcome" | "select" | "playing";
 
 /** Camera perspective: behind the explorer, through their eyes, or in front facing them. */
 export type ViewMode = "third" | "first" | "second";

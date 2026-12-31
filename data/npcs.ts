@@ -3,8 +3,8 @@ import { interactions } from "@/data/world";
 
 /* ================================================================== */
 /*  ISLAND NPCs                                                       */
-/*  Friendly islanders wander all over the island. Walk up to one,    */
-/*  press F, and ask them about Ramdas.                               */
+/*  Friendly islanders explore the whole island using pathfinding.    */
+/*  Walk up to one and press E (or F) to start a conversation.        */
 /* ================================================================== */
 
 export interface NpcQuestion {
@@ -17,13 +17,15 @@ export interface NpcDefinition {
   id: string;
   name: string;
   role: string;
-  /** Character model id from `characterModels` in data/world.ts. */
-  model: "feminine" | "medium" | "large" | "small";
-  /** Skin id from `characterSkins` in data/world.ts. */
-  skin: "cyborg" | "adventurer" | "skater-feminine" | "skater-masculine" | "criminal";
-  /** Walk speed. Each NPC starts at a random spot and roams the whole map. */
+  /** Character registry id (see data/assets.ts). Uses embedded-animation models. */
+  characterId: string;
+  /** Base walk speed (world units/s). */
   speed: number;
+  /** Optional faster run speed used when crossing long distances. */
+  runSpeed?: number;
   greeting: string;
+  /** Optional NPC-specific questions appended to the shared list. */
+  questions?: NpcQuestion[];
 }
 
 const landmarkList = interactions
@@ -56,7 +58,13 @@ export const npcQuestions: NpcQuestion[] = [
     id: "explore",
     question: "What can I do on this island?",
     answer:
-      "Explore freely. Press E at a glowing beacon to open a portfolio section, press F near an islander to talk, press V to switch camera views, and press Ctrl to crouch and move through small passages. Press Esc to pause or free the mouse.",
+      "Explore freely. Press E at a glowing beacon to open a portfolio section, press E (or F) near an islander to talk, press V to switch camera views, and press Ctrl to crouch. The houses are open — walk through the doors, and use the glowing jump pads to launch onto the rooftops. Press Esc to pause or free the mouse.",
+  },
+  {
+    id: "houses",
+    question: "Can I go inside the houses?",
+    answer:
+      "Yes. Every house on the island has open doorways, real rooms, furniture, beds and pets. Walk straight through the front door. Stand on a glowing jump pad to launch onto the roof.",
   },
 ];
 
@@ -65,95 +73,126 @@ export const npcs: NpcDefinition[] = [
     id: "npc-ramdas",
     name: "Ramdas",
     role: "Full Stack Developer",
-    model: "medium",
-    skin: "adventurer",
+    characterId: "blocky-a",
     speed: 2.1,
+    runSpeed: 4.2,
     greeting: "Hello! I'm Ramdas. Ask me anything about my work.",
+    questions: [
+      {
+        id: "about-house",
+        question: "What is in the houses?",
+        answer:
+          "Each house has its own layout: bedrooms with beds and wardrobes, living rooms with sofas, kitchens and studies. Some have pets too. Try the jump pads to reach the roofs.",
+      },
+    ],
   },
   {
     id: "npc-plaza",
     name: "Mira",
-    role: "Island Guide",
-    model: "feminine",
-    skin: "skater-feminine",
-    speed: 2.3,
+    role: "Plaza Guide",
+    characterId: "mini-female-a",
+    speed: 2.5,
+    runSpeed: 4.6,
     greeting: "I love walking around the plaza. Need directions?",
   },
   {
     id: "npc-skills",
     name: "Taro",
     role: "Terrace Tinkerer",
-    model: "large",
-    skin: "skater-masculine",
+    characterId: "blocky-b",
     speed: 2.0,
+    runSpeed: 4.0,
     greeting: "I roam the terrace and the hills. Want to know about Ramdas?",
   },
   {
     id: "npc-projects",
     name: "Nila",
     role: "Plaza Builder",
-    model: "small",
-    skin: "criminal",
-    speed: 2.4,
+    characterId: "mini-female-b",
+    speed: 2.6,
+    runSpeed: 4.8,
     greeting: "I explore the whole island. Ask me anything!",
   },
   {
     id: "npc-education",
     name: "Master Orin",
     role: "Academy Scholar",
-    model: "medium",
-    skin: "adventurer",
+    characterId: "blocky-m",
     speed: 2.0,
+    runSpeed: 4.0,
     greeting: "I walk the paths near the Academy. What would you like to know?",
   },
   {
     id: "npc-achievements",
     name: "Sera",
     role: "Garden Keeper",
-    model: "feminine",
-    skin: "cyborg",
-    speed: 2.2,
+    characterId: "mini-female-c",
+    speed: 2.4,
+    runSpeed: 4.4,
     greeting: "I take long walks around the garden. Ask me anything.",
   },
   {
     id: "npc-contact",
     name: "Lake Warden",
     role: "Mirror Lake Guide",
-    model: "large",
-    skin: "adventurer",
+    characterId: "blocky-k",
     speed: 2.1,
+    runSpeed: 4.2,
     greeting: "I walk around the lake. You can find every way to reach Ramdas.",
   },
   {
     id: "npc-courier",
     name: "Pip",
     role: "Sky Courier",
-    model: "small",
-    skin: "adventurer",
-    speed: 2.6,
+    characterId: "mini-male-a",
+    speed: 2.8,
+    runSpeed: 5.0,
     greeting: "I run messages across the island. Need help?",
   },
   {
     id: "npc-watcher",
     name: "Luna",
     role: "Cloud Watcher",
-    model: "feminine",
-    skin: "adventurer",
-    speed: 2.1,
+    characterId: "mini-female-d",
+    speed: 2.2,
+    runSpeed: 4.2,
     greeting: "I watch the clouds from every corner. Ask me a question.",
   },
   {
     id: "npc-warden",
     name: "Bram",
     role: "Bridge Warden",
-    model: "medium",
-    skin: "criminal",
+    characterId: "blocky-h",
     speed: 2.0,
+    runSpeed: 4.0,
     greeting: "I keep the bridges safe. Do you want to know about Ramdas?",
+  },
+  {
+    id: "npc-robot",
+    name: "Caretaker",
+    role: "House Keeper",
+    characterId: "mini-robot",
+    speed: 1.9,
+    runSpeed: 3.8,
+    greeting: "Beep. Welcome. The houses are open. The pets are friendly.",
+  },
+  {
+    id: "npc-knight",
+    name: "Sir Bramble",
+    role: "Roof Watch",
+    characterId: "mini-knight",
+    speed: 2.0,
+    runSpeed: 4.0,
+    greeting: "I patrol the plazas. Try the jump pads to reach the rooftops!",
   },
 ];
 
 export function findNpc(id: string | null): NpcDefinition | null {
   if (!id) return null;
   return npcs.find((npc) => npc.id === id) ?? null;
+}
+
+/** Shared + per-NPC questions for a conversation. */
+export function questionsForNpc(npc: NpcDefinition): NpcQuestion[] {
+  return [...(npc.questions ?? []), ...npcQuestions];
 }

@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { uiCopy } from "@/data/portfolio";
-import { characterModels, characterSkins } from "@/data/world";
+import { CHARACTERS, getCharacter } from "@/data/assets";
+import { characterSkins } from "@/data/world";
 import { cn } from "@/lib/utils";
 import { usePortalStore } from "@/store/usePortalStore";
 
@@ -65,10 +66,11 @@ export function PauseMenu() {
   const openQuickNav = usePortalStore((state) => state.openQuickNav);
   const settings = usePortalStore((state) => state.settings);
   const updateSettings = usePortalStore((state) => state.updateSettings);
-  const characterModel = usePortalStore((state) => state.characterModel);
+  const characterId = usePortalStore((state) => state.characterId);
   const characterSkin = usePortalStore((state) => state.characterSkin);
-  const setCharacterModel = usePortalStore((state) => state.setCharacterModel);
+  const setCharacterId = usePortalStore((state) => state.setCharacterId);
   const setCharacterSkin = usePortalStore((state) => state.setCharacterSkin);
+  const currentCharacter = getCharacter(characterId);
   const resumeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -304,54 +306,61 @@ export function PauseMenu() {
                 </p>
 
                 <div className="mt-3">
-                  <div className="text-xs font-medium text-slate-300">Body</div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {characterModels.map((option) => {
-                      const active = characterModel === option.id;
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-300">
+                    <span>Character</span>
+                    <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-cyan-300/80">
+                      {currentCharacter.name} · {Math.round(currentCharacter.height * 100)} cm
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                    {CHARACTERS.map((option) => {
+                      const active = characterId === option.id;
                       return (
                         <button
                           key={option.id}
                           type="button"
-                          onClick={() => setCharacterModel(option.id)}
+                          onClick={() => setCharacterId(option.id)}
                           aria-pressed={active}
                           className={cn(
-                            "rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                            "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all duration-150",
                             active
                               ? "border-cyan-300 bg-cyan-300 text-slate-950"
                               : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-cyan-300/35 hover:text-white",
                           )}
                         >
-                          {option.label}
+                          {option.name}
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                <div className="mt-3">
-                  <div className="text-xs font-medium text-slate-300">Outfit</div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {characterSkins.map((option) => {
-                      const active = characterSkin === option.id;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          onClick={() => setCharacterSkin(option.id)}
-                          aria-pressed={active}
-                          className={cn(
-                            "rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150",
-                            active
-                              ? "border-cyan-300 bg-cyan-300 text-slate-950"
-                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-cyan-300/35 hover:text-white",
-                          )}
-                        >
-                          {option.label}
-                        </button>
-                      );
-                    })}
+                {currentCharacter.usesSkins && (
+                  <div className="mt-3">
+                    <div className="text-xs font-medium text-slate-300">Outfit</div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {characterSkins.map((option) => {
+                        const active = characterSkin === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => setCharacterSkin(option.id)}
+                            aria-pressed={active}
+                            className={cn(
+                              "rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                              active
+                                ? "border-cyan-300 bg-cyan-300 text-slate-950"
+                                : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-cyan-300/35 hover:text-white",
+                            )}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </section>

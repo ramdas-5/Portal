@@ -5,7 +5,10 @@ import { useRapier } from "@react-three/rapier";
 import { useEffect } from "react";
 import * as THREE from "three";
 import { WORLD, interactions, isInsideWorld } from "@/data/world";
-import { cameraRuntime, inputRuntime, playerRuntime } from "@/lib/runtime";
+import { cameraRuntime, inputRuntime, npcRuntime, petRuntime, playerRuntime } from "@/lib/runtime";
+import { navGrid } from "@/lib/navigation";
+import { HOUSES } from "@/data/houses";
+import { generateFurnitureLayout } from "@/lib/houseLayout";
 import { clamp } from "@/lib/utils";
 import { usePortalStore } from "@/store/usePortalStore";
 import type { SectionId, Vec3, ViewMode } from "@/types";
@@ -68,10 +71,8 @@ export function DebugBridge() {
         const targetHeight =
           WORLD.camera.targetHeight +
           (WORLD.camera.crouchTargetHeight - WORLD.camera.targetHeight) * playerRuntime.crouch;
-        const eyeHeight =
-          WORLD.camera.firstPersonEyeHeight +
-          (WORLD.camera.firstPersonCrouchEyeHeight - WORLD.camera.firstPersonEyeHeight) *
-            playerRuntime.crouch;
+        // Mirror the character-scaled first-person eye height used by CameraRig.
+        const eyeHeight = playerRuntime.characterHeight * (0.9 - 0.28 * playerRuntime.crouch);
         return {
           phase: s.phase,
           assetsReady: s.assetsReady,
@@ -89,6 +90,24 @@ export function DebugBridge() {
           pointerLockedStore: s.isPointerLocked,
           pointerLockPending: s.pointerLockPending,
           nearestInteractionId: s.nearestInteractionId,
+          nearestNpcId: s.nearestNpcId,
+          activeNpcId: s.activeNpcId,
+          characterId: s.characterId,
+          characterHeight: playerRuntime.characterHeight,
+          jumpPadNonce: playerRuntime.jumpPadNonce,
+          npcs: npcRuntime.positions,
+          pets: petRuntime.positions,
+          furniture: HOUSES.map((house) => ({
+            id: house.id,
+            items: generateFurnitureLayout(house).map((p) => `${p.roomId}:${p.assetId}`),
+          })),
+          nav: {
+            ready: navGrid.ready,
+            progress: navGrid.progress,
+            walkable: navGrid.walkableList?.length ?? 0,
+            reject: navGrid.reject,
+            playerCollider: playerRuntime.colliderHandle,
+          },
           zoneId: s.zoneId,
           teleportNonce: s.teleport?.nonce ?? null,
           transitionKey: s.transitionKey,
@@ -196,7 +215,7 @@ export function DebugBridge() {
           undefined,
           undefined,
           undefined,
-          (collider) => collider.handle !== exclude,
+          (collider) => collider.shape?.type !== 2 && collider.handle !== exclude,
         );
         return hit ? hit.timeOfImpact : null;
       },

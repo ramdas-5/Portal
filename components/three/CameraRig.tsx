@@ -142,10 +142,12 @@ export function CameraRig() {
       /* ---------- explorer-following rigs (third / first / second person) ---------- */
       const firstPerson = viewMode === "first";
       const crouch = playerRuntime.crouch;
-      const orbitHeight = CAM.targetHeight + (CAM.crouchTargetHeight - CAM.targetHeight) * crouch;
-      const eyeHeight =
-        CAM.firstPersonEyeHeight +
-        (CAM.firstPersonCrouchEyeHeight - CAM.firstPersonEyeHeight) * crouch;
+      // Scale the rig to the active character so short and tall models both frame well.
+      const charHeight = playerRuntime.characterHeight;
+      const heightScale = charHeight / WORLD.character.height;
+      const orbitHeight =
+        (CAM.targetHeight + (CAM.crouchTargetHeight - CAM.targetHeight) * crouch) * heightScale;
+      const eyeHeight = charHeight * (0.9 - 0.28 * crouch);
       const targetHeight = firstPerson ? eyeHeight : orbitHeight;
       const targetX = playerRuntime.x;
       const targetY = playerRuntime.y + targetHeight;
@@ -211,7 +213,9 @@ export function CameraRig() {
           undefined,
           undefined,
           undefined,
-          (collider) => collider.handle !== excludeHandle,
+          // Skip the player's own capsule (shape type 2) by shape, not by handle:
+          // the handle changes / can go stale when the character model changes.
+          (collider) => collider.shape?.type !== 2 && collider.handle !== excludeHandle,
         );
         if (hit) {
           allowed = clamp(

@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { CHARACTERS, DEFAULT_CHARACTER_ID } from "@/data/assets";
 import {
   DEFAULT_CHARACTER_MODEL,
   DEFAULT_CHARACTER_SKIN,
@@ -14,6 +15,7 @@ import { clamp } from "@/lib/utils";
 import type { Phase, SectionId, TeleportRequest, Vec3, ViewMode } from "@/types";
 
 const VIEW_CYCLE: ViewMode[] = ["third", "first", "second"];
+const CHARACTER_IDS = new Set(CHARACTERS.map((character) => character.id));
 
 /* ------------------------------------------------------------------ */
 /*  PORTAL store — UI-level shared state only.                         */
@@ -64,9 +66,11 @@ export interface PortalState {
   nearestNpcId: string | null;
   /** Id of the NPC whose dialogue panel is open, or null. */
   activeNpcId: string | null;
-  /** Selected explorer character model id. */
+  /** Selected character registry id (see data/assets.ts). */
+  characterId: string;
+  /** Legacy protagonist body model id (kept for the old outfit picker). */
   characterModel: string;
-  /** Selected explorer outfit / skin id. */
+  /** Selected explorer outfit / skin id (protagonists only). */
   characterSkin: string;
   /** Id of the zone the player is currently standing in. */
   zoneId: string;
@@ -83,6 +87,12 @@ export interface PortalState {
   updateSettings: (partial: Partial<PortalSettings>) => void;
   setAssetsReady: () => void;
   beginWelcome: () => void;
+  /** Open the character selection screen from the welcome screen. */
+  beginCharacterSelect: () => void;
+  /** Confirm the chosen character and enter the world. */
+  confirmCharacter: (id: string) => void;
+  /** Close character selection and return to the title screen. */
+  cancelCharacterSelect: () => void;
   startExperience: () => void;
   returnToTitle: () => void;
   restartExploration: () => void;
@@ -107,6 +117,7 @@ export interface PortalState {
   openNpcDialog: (id: string) => void;
   /** Close the NPC dialogue panel (F / Esc). */
   closeNpcDialog: () => void;
+  setCharacterId: (id: string) => void;
   setCharacterModel: (id: string) => void;
   setCharacterSkin: (id: string) => void;
   setZone: (id: string) => void;
@@ -141,6 +152,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
   nearestInteractionId: null,
   nearestNpcId: null,
   activeNpcId: null,
+  characterId: DEFAULT_CHARACTER_ID,
   characterModel: DEFAULT_CHARACTER_MODEL,
   characterSkin: DEFAULT_CHARACTER_SKIN,
   zoneId: "zone-about",
@@ -161,6 +173,33 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
   beginWelcome: () => {
     if (get().phase !== "loading") return;
     cameraRuntime.yaw = WORLD.spawn.cameraYaw;
+    set({ phase: "welcome" });
+  },
+
+  beginCharacterSelect: () => {
+    if (get().phase !== "welcome") return;
+    inputRuntime.reset();
+    set({ phase: "select" });
+  },
+
+  confirmCharacter: (id) => {
+    const exists = CHARACTER_IDS.has(id);
+    inputRuntime.reset();
+    set({
+      phase: "playing",
+      characterId: exists ? id : get().characterId,
+      isPaused: false,
+      isQuickNavOpen: false,
+      isCrouching: false,
+      activeNpcId: null,
+      pointerLockPending: false,
+      activePanel: null,
+    });
+  },
+
+  cancelCharacterSelect: () => {
+    if (get().phase !== "select") return;
+    inputRuntime.reset();
     set({ phase: "welcome" });
   },
 
@@ -333,6 +372,11 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
     set({ activeNpcId: null });
   },
 
+  setCharacterId: (id) => {
+    if (!CHARACTER_IDS.has(id) || get().characterId === id) return;
+    set({ characterId: id });
+  },
+
   setCharacterModel: (id) => {
     if (get().characterModel === id) return;
     set({ characterModel: id });
@@ -400,6 +444,10 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
 
   handleEscape: () => {
     const state = get();
+    if (state.phase === "select") {
+      state.cancelCharacterSelect();
+      return;
+    }
     if (state.activeNpcId !== null) {
       state.closeNpcDialog();
     } else if (state.activePanel !== null) {

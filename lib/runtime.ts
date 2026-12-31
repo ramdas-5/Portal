@@ -29,6 +29,10 @@ export interface PlayerRuntime {
   /** Unit XZ vector of the camera's forward direction (for the minimap arrow). */
   viewDirX: number;
   viewDirZ: number;
+  /** Visual height of the active character in world units. */
+  characterHeight: number;
+  /** Current jump-pad trigger count (bumped on launch, drives HUD toasts). */
+  jumpPadNonce: number;
 }
 
 export const playerRuntime: PlayerRuntime = {
@@ -45,11 +49,34 @@ export const playerRuntime: PlayerRuntime = {
   colliderHandle: null,
   viewDirX: 0,
   viewDirZ: -1,
+  characterHeight: 1.72,
+  jumpPadNonce: 0,
 };
 
 /** Live world positions of the wandering NPCs, updated every frame. */
 export const npcRuntime: {
-  positions: Record<string, { x: number; y: number; z: number }>;
+  positions: Record<
+    string,
+    {
+      x: number;
+      y: number;
+      z: number;
+      facing: number;
+      state?: string;
+      wait?: number;
+      pathLen?: number;
+      pathIndex?: number;
+      error?: string;
+    }
+  >;
+} = { positions: {} };
+
+/** Live positions of house pets (updated every frame). */
+export const petRuntime: {
+  positions: Record<
+    string,
+    { x: number; y: number; z: number; houseId: string; roomId: string; facing: number }
+  >;
 } = { positions: {} };
 
 export interface CameraRuntime {

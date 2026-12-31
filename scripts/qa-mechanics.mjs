@@ -52,12 +52,15 @@ const waitFor = async (label, fn, timeout = 90000) => {
   }
   throw new Error(`Timed out waiting for: ${label} :: ${JSON.stringify(last && { phase: last.phase, player: last.player, panel: last.activePanel, paused: last.isPaused, quick: last.isQuickNavOpen })}`);
 };
+// Orbit pivot height scales with the selected character (matches CameraRig).
+const orbitHeight = (s) =>
+  (1.95 + (1.35 - 1.95) * (s.player?.crouch ?? 0)) * ((s.characterHeight ?? 2.6) / 2.6);
 const cameraSettled = (s) => {
   if (!s?.player || !s?.camera || s.viewMode !== "third") return false;
   const { yaw, pitch } = s.camera;
   const d = 15.5;
   const ex = s.player.x + Math.sin(yaw) * Math.cos(pitch) * d;
-  const ey = s.player.y + 4.0 + Math.sin(pitch) * d;
+  const ey = s.player.y + orbitHeight(s) + Math.sin(pitch) * d;
   const ez = s.player.z + Math.cos(yaw) * Math.cos(pitch) * d;
   const [cx, cy, cz] = s.camera.position;
   return Math.hypot(cx - ex, cy - ey, cz - ez) < 1.2;
@@ -70,6 +73,7 @@ try {
   await page.goto(BASE, { waitUntil: "load", timeout: 120000 });
   await waitFor("welcome", (s) => s.phase === "welcome");
   await page.getByRole("button", { name: /Start Exploring/i }).click();
+  await page.getByRole("button", { name: /Enter World/i }).click();
   await waitFor("playing grounded", (s) => s.phase === "playing" && s.player.grounded);
   await waitFor("camera settled", cameraSettled, 90000);
   await page.waitForTimeout(800);
@@ -221,14 +225,13 @@ try {
   };
 
   /* ---------------- view modes: third ⇄ first ⇄ second (V key + HUD buttons) ---------------- */
+  // Free the mouse first, as a player does with Esc, so drag-to-look is exercised.
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForTimeout(250);
   await dbg("setViewMode", "third");
   await dbg("setCamera", camBefore.camera.yaw, 0.32, 15.5);
   await page.waitForTimeout(1300);
-  const orbTarget = (s) => [
-    s.player.x,
-    s.player.y + 4.0 + (2.7 - 4.0) * s.player.crouch,
-    s.player.z,
-  ];
+  const orbTarget = (s) => [s.player.x, s.player.y + orbitHeight(s), s.player.z];
   const thirdSnap = await snap();
   const t3 = orbTarget(thirdSnap);
   const thirdAhead =
@@ -385,9 +388,14 @@ try {
     15000,
   ).catch(() => null);
   report.views.vCycleReturnsToThird = Boolean(thirdAgain);
+  // Release the captured pointer so the HUD buttons can receive the click.
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForTimeout(250);
   await page.getByRole("button", { name: "First-person view" }).click();
   const firstByButton = await waitFor("first person via HUD button", (s) => s.viewMode === "first", 5000).catch(() => null);
   report.views.hudButtonFirst = firstByButton?.viewMode ?? null;
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForTimeout(250);
   await page.getByRole("button", { name: "Third-person view" }).click();
   const thirdByButton = await waitFor("third person via HUD button", (s) => s.viewMode === "third", 5000).catch(() => null);
   report.views.hudButtonThird = thirdByButton?.viewMode ?? null;
@@ -432,6 +440,14 @@ try {
     await shot("00-pointer-locked");
 
     // Pressing E while captured opens the nearest panel — which frees the mouse for the UI.
+    // Move to the About beacon while captured so E has something to open.
+    await dbg("travelTo", "about", false);
+    await waitFor(
+      "near about while locked",
+      (s) => s.player.grounded && s.nearestInteractionId === "landmark-about",
+      30000,
+    );
+    await page.waitForTimeout(500);
     const nearBeforeE = (await snap()).nearestInteractionId;
     await page.keyboard.press("KeyE");
     const openedFromLock = await waitFor(
@@ -626,6 +642,9 @@ try {
   report.modalPause.closedByEsc = true;
 
   /* ---------------- 3D beacon click ---------------- */
+  // Closing a panel can recapture the mouse; free it so mouse clicks hit the world/UI.
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForTimeout(400);
   await page.waitForTimeout(2500);
   // crystal floats at y ≈ position.y + 3.9 (+ small bob); project it and click.
   const crystal = await dbg("project", [-11.5, 11.78 + 4.65, -12.5]);
@@ -638,6 +657,9 @@ try {
       await shot("05-beacon-click-panel");
       await page.keyboard.press("Escape");
       await waitFor("panel closed", (s) => s.activePanel === null, 4000);
+      // Closing a panel can recapture the mouse; free it for the prompt click.
+      await page.evaluate(() => document.exitPointerLock());
+      await page.waitForTimeout(300);
     }
   }
 
@@ -797,6 +819,7 @@ try {
   await shot("09-title-again");
   report.returnToTitle = { phase: title.phase, paused: title.isPaused, activePanel: title.activePanel };
   await page.getByRole("button", { name: /Start Exploring/i }).click();
+  await page.getByRole("button", { name: /Enter World/i }).click();
   await waitFor("playing again", (s) => s.phase === "playing" && s.player.grounded, 20000);
   report.returnToTitle.restarted = true;
 

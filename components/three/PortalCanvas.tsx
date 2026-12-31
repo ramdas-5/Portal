@@ -3,25 +3,30 @@
 import { Canvas, useLoader } from "@react-three/fiber";
 import { useGLTF, useTexture } from "@react-three/drei";
 import { Physics } from "@react-three/rapier";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { CHARACTERS, FURNITURE, PETS } from "@/data/assets";
+import { HOUSES } from "@/data/houses";
+import { generateFurnitureLayout } from "@/lib/houseLayout";
 import { WORLD, characterModels, characterSkins } from "@/data/world";
 import { Atmosphere } from "@/components/three/Atmosphere";
 import { Building } from "@/components/three/Building";
 import { CameraRig } from "@/components/three/CameraRig";
 import { DebugBridge } from "@/components/three/DebugBridge";
+import { Houses } from "@/components/three/Houses";
 import { InteractionMarkers } from "@/components/three/InteractionMarkers";
+import { JumpPads } from "@/components/three/JumpPads";
+import { NavGridBuilder } from "@/components/three/NavGridBuilder";
 import { NpcCharacters } from "@/components/three/NpcCharacters";
 import { PlayerController } from "@/components/three/PlayerController";
 import { usePortalStore } from "@/store/usePortalStore";
 
-const CHARACTER = WORLD.character;
-const ANIMATION_URLS = [
-  CHARACTER.animations.idle,
-  CHARACTER.animations.walk,
-  CHARACTER.animations.run,
-  CHARACTER.animations.jump,
+const WORLD_ANIMATION_URLS = [
+  "/models/character/idle.glb",
+  "/models/character/walk.glb",
+  "/models/character/run.glb",
+  "/models/character/jump.glb",
 ];
 
 /**
@@ -31,18 +36,30 @@ const ANIMATION_URLS = [
  */
 function AssetGate() {
   useGLTF(WORLD.buildingUrl);
-  useGLTF(CHARACTER.url);
-  useTexture(CHARACTER.skinUrl);
-  useLoader(GLTFLoader, ANIMATION_URLS);
+  useGLTF(CHARACTERS[0].modelUrl);
+  useTexture("/models/character/skin.png");
+  useLoader(GLTFLoader, WORLD_ANIMATION_URLS);
   const setAssetsReady = usePortalStore((state) => state.setAssetsReady);
+
+  const warmUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const character of CHARACTERS) urls.add(character.modelUrl);
+    for (const pet of PETS) urls.add(pet.modelUrl);
+    for (const house of HOUSES) {
+      for (const placement of generateFurnitureLayout(house)) {
+        const asset = FURNITURE[placement.assetId];
+        if (asset) urls.add(asset.modelUrl);
+      }
+    }
+    return [...urls];
+  }, []);
 
   useEffect(() => {
     setAssetsReady();
-    // Warm the cache for the other selectable character models and outfits,
-    // so swapping the explorer in the pause menu is instant.
     for (const option of characterModels) useGLTF.preload(option.url);
     for (const option of characterSkins) useTexture.preload(option.url);
-  }, [setAssetsReady]);
+    for (const url of warmUrls) useGLTF.preload(url);
+  }, [setAssetsReady, warmUrls]);
 
   return null;
 }
@@ -55,9 +72,16 @@ function Scene({ frozen, showMarkers }: { frozen: boolean; showMarkers: boolean 
       <Physics timeStep="vary" paused={frozen} gravity={[0, 0, 0]}>
         <Suspense fallback={null}>
           <Building />
-          <PlayerController />
           <AssetGate />
         </Suspense>
+        <Suspense fallback={null}>
+          <PlayerController />
+        </Suspense>
+        <Suspense fallback={null}>
+          <Houses />
+          <JumpPads />
+        </Suspense>
+        <NavGridBuilder />
         {showMarkers && (
           <Suspense fallback={null}>
             <NpcCharacters />

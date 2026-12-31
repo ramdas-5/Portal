@@ -14,10 +14,11 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { ASSET_PATHS, getCharacter } from "@/data/assets";
+import { JUMP_PADS } from "@/data/jumpPads";
 import {
   WILD_ZONE,
   WORLD,
-  characterModels,
   characterSkins,
   interactions,
   isInsideWorld,
@@ -36,22 +37,20 @@ import { usePortalStore } from "@/store/usePortalStore";
 /* ------------------------------------------------------------------ */
 /*  Third-person character controller                                  */
 /*                                                                     */
-/*  • Visuals: the original Kenney character GLB + its skin + the       */
-/*    Idle / Walk / Run / Jump animation GLBs from the same pack.       */
-/*  • Physics: a kinematic capsule moved by Rapier's                     */
-/*    KinematicCharacterController against the building's trimesh.      */
-/*  • Movement runs in `useBeforePhysicsStep` so it stays perfectly     */
-/*    in sync with Rapier; camera follow runs separately.               */
+/*  • Character comes from the registry (data/assets.ts): each playable */
+/*    model has its own height, capsule radius, speed and animation     */
+/*    source (external protagonist clips or embedded blocky/mini clips).*/
+/*  • Physics: kinematic capsule driven by Rapier's character           */
+/*    controller against the building trimesh + house colliders.        */
+/*  • Jump pads apply a real upward + forward velocity impulse.         */
 /* ------------------------------------------------------------------ */
 
-const CHARACTER_CFG = WORLD.character;
 const MOVE = WORLD.movement;
-
 const ANIM_URLS = [
-  CHARACTER_CFG.animations.idle,
-  CHARACTER_CFG.animations.walk,
-  CHARACTER_CFG.animations.run,
-  CHARACTER_CFG.animations.jump,
+  ASSET_PATHS.protagonistAnimations.idle,
+  ASSET_PATHS.protagonistAnimations.walk,
+  ASSET_PATHS.protagonistAnimations.run,
+  ASSET_PATHS.protagonistAnimations.jump,
 ] as const;
 
 const MOVE_KEYS = new Set([
@@ -67,22 +66,19 @@ const MOVE_KEYS = new Set([
   "ShiftRight",
 ]);
 
-/** Held for toggle-crouch (edge-triggered on keydown, not tracked as a movement key). */
 const CROUCH_KEYS = new Set(["ControlLeft", "ControlRight"]);
-
-const CAPSULE_CENTER_Y = CHARACTER_CFG.capsuleHalfHeight + CHARACTER_CFG.capsuleRadius;
 
 interface ControllerMemory {
   vx: number;
   vz: number;
   vy: number;
   speed: number;
-  /** Smoothed crouch blend (0 upright … 1 crouched). */
   crouch: number;
   grounded: boolean;
   coyote: number;
   jumpBuffer: number;
   jumpCooldown: number;
+  padCooldown: number;
   facing: number;
   targetFacing: number;
   anim: AnimationState;
@@ -103,6 +99,7 @@ function createMemory(): ControllerMemory {
     coyote: 0,
     jumpBuffer: 0,
     jumpCooldown: 0,
+    padCooldown: 0,
     facing: WORLD.spawn.cameraYaw + Math.PI,
     targetFacing: WORLD.spawn.cameraYaw + Math.PI,
     anim: "idle",
@@ -113,15 +110,36 @@ function createMemory(): ControllerMemory {
   };
 }
 
+function findEmbeddedClip(
+  animations: THREE.AnimationClip[],
+  name: string | undefined,
+): THREE.AnimationClip | null {
+  if (!name || animations.length === 0) return null;
+  const lower = name.toLowerCase();
+  const exact = animations.find((clip) => clip.name.toLowerCase() === lower);
+  if (exact) return exact;
+  const partial = animations.find((clip) => clip.name.toLowerCase().includes(lower));
+  return partial ?? null;
+}
+
+function pickLongest(gltf: GLTF | undefined): THREE.AnimationClip {
+  if (!gltf || gltf.animations.length === 0) {
+    throw new Error("Animation clip is missing from its GLB file.");
+  }
+  return gltf.animations.reduce((longest, clip) =>
+    clip.duration > longest.duration ? clip : longest,
+  );
+}
+
 export function PlayerController() {
   /* ----------------------------- assets ---------------------------- */
-  const characterModelId = usePortalStore((state) => state.characterModel);
+  const characterId = usePortalStore((state) => state.characterId);
   const characterSkinId = usePortalStore((state) => state.characterSkin);
-  const modelOption =
-    characterModels.find((option) => option.id === characterModelId) ?? characterModels[0];
+  const def = getCharacter(characterId);
   const skinOption =
     characterSkins.find((option) => option.id === characterSkinId) ?? characterSkins[0];
-  const characterGltf = useGLTF(modelOption.url);
+
+  const characterGltf = useGLTF(def.modelUrl);
   const skinTexture = useTexture(skinOption.url);
   const animationGltfs = useLoader(GLTFLoader, ANIM_URLS as unknown as string[]) as GLTF[];
 
@@ -131,11 +149,13 @@ export function PlayerController() {
     root.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(root);
     const rawHeight = Math.max(0.001, bounds.max.y - bounds.min.y);
-    const scale = CHARACTER_CFG.height / rawHeight;
+    const scale = def.height / rawHeight;
 
-    skinTexture.colorSpace = THREE.SRGBColorSpace;
-    skinTexture.anisotropy = 4;
-    skinTexture.needsUpdate = true;
+    if (def.usesSkins) {
+      skinTexture.colorSpace = THREE.SRGBColorSpace;
+      skinTexture.anisotropy = 4;
+      skinTexture.needsUpdate = true;
+    }
 
     const materials: THREE.Material[] = [];
     root.traverse((object) => {
@@ -143,16 +163,18 @@ export function PlayerController() {
       if (!mesh.isMesh) return;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      // Skinned bounds are computed from the bind pose, so never cull the hero.
       mesh.frustumCulled = false;
 
       const source = (
         Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
       ) as THREE.MeshStandardMaterial;
       const material = source.clone();
-      material.map = skinTexture;
-      material.color.set("#ffffff");
-      material.roughness = 0.62;
+      if (def.usesSkins) {
+        material.map = skinTexture;
+        material.color.set("#ffffff");
+      }
+      if (material.map) material.map.colorSpace = THREE.SRGBColorSpace;
+      material.roughness = 0.68;
       material.metalness = 0.04;
       material.needsUpdate = true;
       mesh.material = material;
@@ -161,14 +183,14 @@ export function PlayerController() {
 
     const wrapper = new THREE.Group();
     wrapper.name = "character-visual";
-    // Yaw first, then pitch — lets the crouch lean tilt along the facing direction.
     wrapper.rotation.order = "YXZ";
     wrapper.add(root);
     root.scale.setScalar(scale);
-    root.position.y = -bounds.min.y * scale;
+    // Feet rest exactly on the capsule bottom (ground alignment).
+    root.position.y = -bounds.min.y * scale + def.groundOffset;
 
     return { visual: wrapper, clonedMaterials: materials };
-  }, [characterGltf, skinTexture]);
+  }, [characterGltf, skinTexture, def]);
 
   useEffect(
     () => () => {
@@ -179,42 +201,43 @@ export function PlayerController() {
 
   /* --------------------------- animations -------------------------- */
   const clips = useMemo(() => {
-    const pick = (gltf: GLTF | undefined, label: string): THREE.AnimationClip => {
-      if (!gltf || gltf.animations.length === 0) {
-        throw new Error(`Animation clip "${label}" is missing from its GLB file.`);
-      }
-      // Each Kenney animation GLB ships a zero-length "Targeting Pose" plus the real clip.
-      return gltf.animations.reduce((longest, clip) =>
-        clip.duration > longest.duration ? clip : longest,
-      );
-    };
+    if (def.animationMode === "external") {
+      return {
+        idle: pickLongest(animationGltfs[0]),
+        walk: pickLongest(animationGltfs[1]),
+        run: pickLongest(animationGltfs[2]),
+        jump: pickLongest(animationGltfs[3]),
+      } as Record<AnimationState, THREE.AnimationClip | null>;
+    }
+    const names = def.embeddedAnimations ?? { idle: "idle", walk: "walk", run: "sprint" };
     return {
-      idle: pick(animationGltfs[0], "Idle"),
-      walk: pick(animationGltfs[1], "Walk"),
-      run: pick(animationGltfs[2], "Run"),
-      jump: pick(animationGltfs[3], "Jump"),
-    };
-  }, [animationGltfs]);
+      idle: findEmbeddedClip(characterGltf.animations, names.idle),
+      walk: findEmbeddedClip(characterGltf.animations, names.walk),
+      run: findEmbeddedClip(characterGltf.animations, names.run),
+      jump: findEmbeddedClip(characterGltf.animations, names.jump),
+    } as Record<AnimationState, THREE.AnimationClip | null>;
+  }, [animationGltfs, characterGltf, def]);
 
   const { mixer, actions } = useMemo(() => {
     const newMixer = new THREE.AnimationMixer(visual);
-    const make = (clip: THREE.AnimationClip, loop: boolean) => {
+    const make = (clip: THREE.AnimationClip | null, loop: boolean) => {
+      if (!clip) return null;
       const action = newMixer.clipAction(clip);
-      if (loop) {
-        action.setLoop(THREE.LoopRepeat, Infinity);
-      } else {
+      if (loop) action.setLoop(THREE.LoopRepeat, Infinity);
+      else {
         action.setLoop(THREE.LoopOnce, 1);
         action.clampWhenFinished = true;
       }
       return action;
     };
-    const map: Record<AnimationState, THREE.AnimationAction> = {
+    const map: Record<AnimationState, THREE.AnimationAction | null> = {
       idle: make(clips.idle, true),
       walk: make(clips.walk, true),
       run: make(clips.run, true),
       jump: make(clips.jump, false),
     };
-    map.idle.play();
+    map.idle?.play();
+    if (!map.idle) map.walk?.play();
     return { mixer: newMixer, actions: map };
   }, [visual, clips]);
 
@@ -223,14 +246,6 @@ export function PlayerController() {
   const mixerRef = useRef(mixer);
   mixerRef.current = mixer;
 
-  useEffect(
-    () => () => {
-      // Only pause playback here. Uncaching the root would strip the mixer's
-      // bindings, which breaks React Strict Mode's setup → cleanup → setup replay.
-      mixer.stopAllAction();
-    },
-    [mixer],
-  );
 
   /* ----------------------------- physics --------------------------- */
   const bodyRef = useRef<RapierRigidBody>(null);
@@ -239,20 +254,28 @@ export function PlayerController() {
   const controllerRef = useRef<KinematicCharacterController | null>(null);
   const memoryRef = useRef<ControllerMemory>(createMemory());
 
-  /* ------------------------- animation blending -------------------- */
+  // Character-specific capsule (rebuilt whenever the selected model changes).
+  const capsuleRadius = def.capsuleRadius;
+  const capsuleHalfHeight = Math.max(0.12, def.height / 2 - capsuleRadius);
+  const capsuleCenterY = capsuleHalfHeight + capsuleRadius;
+
   const applyAnim = useCallback(
-    (next: AnimationState) => {
+    (requested: AnimationState) => {
       const s = memoryRef.current;
+      // Fall back to idle when a model has no jump clip (blocky kit).
+      const next: AnimationState = actions[requested] ? requested : "idle";
       if (s.anim === next) return;
       const previous = actions[s.anim];
       const action = actions[next];
-      const fade = next === "jump" ? 0.07 : s.anim === "jump" ? 0.16 : 0.2;
-      action.reset();
-      action.enabled = true;
-      action.setEffectiveWeight(1);
-      action.setEffectiveTimeScale(1);
-      action.fadeIn(fade).play();
-      previous.fadeOut(fade);
+      const fade = next === "jump" ? 0.08 : s.anim === "jump" ? 0.18 : 0.2;
+      action?.reset();
+      if (action) {
+        action.enabled = true;
+        action.setEffectiveWeight(1);
+        action.setEffectiveTimeScale(1);
+        action.fadeIn(fade).play();
+      }
+      previous?.fadeOut(fade);
       s.anim = next;
       playerRuntime.anim = next;
     },
@@ -299,7 +322,6 @@ export function PlayerController() {
       if (keys.has("KeyS") || keys.has("ArrowDown")) forwardInput -= 1;
       if (keys.has("KeyD") || keys.has("ArrowRight")) rightInput += 1;
       if (keys.has("KeyA") || keys.has("ArrowLeft")) rightInput -= 1;
-      // Future touch controls can inject analog values here.
       forwardInput += inputRuntime.moveY;
       rightInput += inputRuntime.moveX;
     }
@@ -311,15 +333,12 @@ export function PlayerController() {
     rightInput *= normalizer;
 
     const crouching = canControl && store.isCrouching;
-    // Crouch takes priority over run: Shift is ignored while ducked.
     const running =
       canControl &&
       !crouching &&
       (inputRuntime.keys.has("ShiftLeft") || inputRuntime.keys.has("ShiftRight"));
 
-    // Blend the crouch pose (character squash + camera look-at height) smoothly.
-    s.crouch +=
-      ((crouching ? 1 : 0) - s.crouch) * dampFactor(MOVE.crouchTransitionRate, dt);
+    s.crouch += ((crouching ? 1 : 0) - s.crouch) * dampFactor(MOVE.crouchTransitionRate, dt);
 
     const yaw = cameraRuntime.yaw;
     const forwardX = -Math.sin(yaw);
@@ -336,9 +355,12 @@ export function PlayerController() {
     }
 
     /* ---------------- horizontal velocity ---------------- */
+    const speedScale = def.speedScale;
+    const walkSpeed = MOVE.walkSpeed * speedScale;
+    const runSpeed = MOVE.runSpeed * speedScale;
+    const crouchSpeed = MOVE.crouchSpeed * speedScale;
     const targetSpeed = hasInput
-      ? (crouching ? MOVE.crouchSpeed : running ? MOVE.runSpeed : MOVE.walkSpeed) *
-        wishMagnitude
+      ? (crouching ? crouchSpeed : running ? runSpeed : walkSpeed) * wishMagnitude
       : 0;
     const targetVx = wishDirX * targetSpeed;
     const targetVz = wishDirZ * targetSpeed;
@@ -366,27 +388,46 @@ export function PlayerController() {
     }
     s.jumpBuffer = Math.max(0, s.jumpBuffer - dt);
     s.jumpCooldown = Math.max(0, s.jumpCooldown - dt);
+    s.padCooldown = Math.max(0, s.padCooldown - dt);
 
     if (s.grounded) s.coyote = MOVE.coyoteTime;
     else s.coyote = Math.max(0, s.coyote - dt);
 
-    if (
-      canControl &&
-      s.jumpBuffer > 0 &&
-      (s.grounded || s.coyote > 0) &&
-      s.jumpCooldown <= 0
-    ) {
+    if (canControl && s.jumpBuffer > 0 && (s.grounded || s.coyote > 0) && s.jumpCooldown <= 0) {
       s.vy = Math.sqrt(2 * MOVE.gravity * MOVE.jumpHeight);
       s.grounded = false;
       s.coyote = 0;
       s.jumpBuffer = 0;
       s.jumpCooldown = MOVE.jumpCooldown;
-      // Jumping from a crouch stands the explorer back up.
       if (store.isCrouching) store.setCrouching(false);
     }
 
+    /* ---------------- jump pads (physics impulse) ---------------- */
+    if (canControl && s.grounded && s.padCooldown <= 0) {
+      const base = body.translation();
+      for (const pad of JUMP_PADS) {
+        const dx = base.x - pad.position[0];
+        const dz = base.z - pad.position[2];
+        const dy = base.y - pad.position[1];
+        if (
+          dx * dx + dz * dz <= (pad.radius + 0.35) * (pad.radius + 0.35) &&
+          Math.abs(dy) < 1.0
+        ) {
+          // Real velocity impulse: upward launch + forward push toward the roof.
+          s.vy = pad.launchVelocity;
+          s.vx = pad.forward[0] * pad.forwardSpeed;
+          s.vz = pad.forward[1] * pad.forwardSpeed;
+          s.grounded = false;
+          s.coyote = 0;
+          s.jumpBuffer = 0;
+          s.padCooldown = pad.cooldown;
+          playerRuntime.jumpPadNonce += 1;
+          break;
+        }
+      }
+    }
+
     if (s.grounded && s.vy <= 0) {
-      // A small downward push keeps the capsule glued to slopes and stairs.
       s.vy = -2.5;
     } else {
       s.vy -= MOVE.gravity * dt;
@@ -401,7 +442,7 @@ export function PlayerController() {
     const grounded = controller.computedGrounded();
 
     if (grounded && s.vy < 0) s.vy = 0;
-    if (s.vy > 0 && corrected.y < desired.y - 0.0005) s.vy = 0; // bumped a ceiling
+    if (s.vy > 0 && corrected.y < desired.y - 0.0005) s.vy = 0;
     s.speed = Math.hypot(corrected.x, corrected.z) / dt;
     s.grounded = grounded;
 
@@ -417,16 +458,15 @@ export function PlayerController() {
     s.facing = dampAngle(s.facing, s.targetFacing, MOVE.turnSpeed, dt);
     if (visualRef.current) {
       const visual = visualRef.current;
-      visual.rotation.y = s.facing + CHARACTER_CFG.modelYawOffset;
-      // Crouch pose: squash toward the feet and lean slightly forward.
-      visual.rotation.x = s.crouch * CHARACTER_CFG.crouchLean;
-      visual.scale.y = 1 - (1 - CHARACTER_CFG.crouchHeightScale) * s.crouch;
+      visual.rotation.y = s.facing + def.modelYawOffset;
+      visual.rotation.x = s.crouch * WORLD.character.crouchLean;
+      visual.scale.y = 1 - (1 - WORLD.character.crouchHeightScale) * s.crouch;
     }
 
     /* ---------------- animation state ---------------- */
     let nextAnim: AnimationState = "idle";
     if (!grounded) nextAnim = "jump";
-    else if (s.speed > MOVE.runSpeed * 0.68) nextAnim = "run";
+    else if (s.speed > runSpeed * 0.68) nextAnim = "run";
     else if (s.speed > 0.6) nextAnim = "walk";
     applyAnim(nextAnim);
 
@@ -486,10 +526,7 @@ export function PlayerController() {
     }
 
     /* ---------------- fell off the island? ---------------- */
-    if (
-      !s.respawnPending &&
-      (nextY < WORLD.killY || !isInsideWorld(nextX, nextZ))
-    ) {
+    if (!s.respawnPending && (nextY < WORLD.killY || !isInsideWorld(nextX, nextZ))) {
       s.respawnPending = true;
       store.requestRespawn();
     }
@@ -506,18 +543,22 @@ export function PlayerController() {
     if (frozen) return;
 
     const s = memoryRef.current;
-    // While crouched, the Walk clip should play at its normal cadence for the slower
-    // crouch speed, otherwise the short legs look like they are moonwalking.
-    const walkRefSpeed =
-      MOVE.walkSpeed + (MOVE.crouchSpeed - MOVE.walkSpeed) * s.crouch;
-    actions.walk.setEffectiveTimeScale(
-      clamp(s.speed / walkRefSpeed, 0.55, 1.35) * CHARACTER_CFG.animationSpeed,
-    );
-    actions.run.setEffectiveTimeScale(
-      clamp(s.speed / MOVE.runSpeed, 0.65, 1.25) *
-        CHARACTER_CFG.animationSpeed *
-        CHARACTER_CFG.runAnimationBoost,
-    );
+    const speedScale = def.speedScale;
+    const walkRefSpeed = (MOVE.walkSpeed + (MOVE.crouchSpeed - MOVE.walkSpeed) * s.crouch) * speedScale;
+    const walk = actions.walk;
+    const run = actions.run;
+    if (walk) {
+      walk.setEffectiveTimeScale(
+        clamp(s.speed / walkRefSpeed, 0.55, 1.4) * WORLD.character.animationSpeed,
+      );
+    }
+    if (run) {
+      run.setEffectiveTimeScale(
+        clamp(s.speed / (MOVE.runSpeed * speedScale), 0.65, 1.3) *
+          WORLD.character.animationSpeed *
+          WORLD.character.runAnimationBoost,
+      );
+    }
     mixer.update(Math.min(delta, 0.05));
   });
 
@@ -539,8 +580,6 @@ export function PlayerController() {
         return;
       }
       if (CROUCH_KEYS.has(event.code)) {
-        // Toggle rather than hold: this keeps Ctrl + W (which browsers reserve for
-        // "close tab") out of the crouch-walk workflow — tap Ctrl, then move freely.
         if (!event.repeat) store.toggleCrouch();
         return;
       }
@@ -587,6 +626,7 @@ export function PlayerController() {
     s.coyote = 0;
     s.jumpBuffer = 0;
     s.jumpCooldown = 0;
+    s.padCooldown = 0;
     s.respawnPending = false;
     s.lastTime = 0;
     s.proxTimer = 0;
@@ -620,40 +660,48 @@ export function PlayerController() {
     playerRuntime.viewDirZ = -Math.cos(teleportYaw);
 
     if (visualRef.current) {
-      visualRef.current.rotation.y = s.facing + CHARACTER_CFG.modelYawOffset;
+      visualRef.current.rotation.y = s.facing + def.modelYawOffset;
       visualRef.current.rotation.x = 0;
       visualRef.current.scale.set(1, 1, 1);
     }
-    // Reset every action so the explorer starts in a clean Idle pose.
     const currentActions = actionsRef.current;
     for (const key of Object.keys(currentActions) as AnimationState[]) {
-      currentActions[key].stop();
+      currentActions[key]?.stop();
     }
-    currentActions.idle.reset().setEffectiveWeight(1).play();
+    const idle = currentActions.idle ?? currentActions.walk;
+    idle?.reset().setEffectiveWeight(1).play();
     mixerRef.current.setTime(0);
-  }, [teleport]);
+  }, [teleport, def.modelYawOffset]);
 
-  /* When the player picks a different character model or outfit, start its
-     animation cleanly without moving the explorer. */
+  /* Character mount / switch: refresh runtime height + restart animations cleanly.
+     Also restarts clips after React StrictMode's dev-only cleanup cycle. */
   useEffect(() => {
+    playerRuntime.characterHeight = def.height;
     for (const key of Object.keys(actions) as AnimationState[]) {
-      actions[key].stop();
+      actions[key]?.stop();
     }
-    actions.idle.reset().setEffectiveWeight(1).play();
+    const idle = actions.idle ?? actions.walk;
+    idle?.reset().setEffectiveWeight(1).play();
     mixer.setTime(0);
     memoryRef.current.anim = "idle";
-  }, [actions, mixer]);
+    memoryRef.current.speed = 0;
+    if (visualRef.current) {
+      visualRef.current.rotation.x = 0;
+      visualRef.current.scale.set(1, 1, 1);
+    }
+    return () => {
+      mixer.stopAllAction();
+    };
+  }, [actions, mixer, def]);
 
   /* --------------------------- view mode --------------------------- */
   const viewMode = usePortalStore((state) => state.viewMode);
 
   useEffect(() => {
-    // First person looks through the explorer's eyes: hide the model so the camera
-    // never renders the inside of the character's head / body.
     const visible = viewMode !== "first";
     playerRuntime.characterVisible = visible;
     if (visualRef.current) visualRef.current.visible = visible;
-  }, [viewMode]);
+  }, [viewMode, visual]);
 
   /* --------------------------- mount init -------------------------- */
   useEffect(() => {
@@ -665,13 +713,15 @@ export function PlayerController() {
     playerRuntime.y = y;
     playerRuntime.z = z;
     playerRuntime.facing = s.facing;
+    playerRuntime.characterHeight = def.height;
     if (visualRef.current) {
-      visualRef.current.rotation.y = s.facing + CHARACTER_CFG.modelYawOffset;
+      visualRef.current.rotation.y = s.facing + def.modelYawOffset;
     }
     return () => {
       playerRuntime.ready = false;
       playerRuntime.colliderHandle = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleColliderRef = useCallback((collider: RapierCollider | null) => {
@@ -689,9 +739,10 @@ export function PlayerController() {
       canSleep={false}
     >
       <CapsuleCollider
+        key={def.id}
         ref={handleColliderRef}
-        args={[CHARACTER_CFG.capsuleHalfHeight, CHARACTER_CFG.capsuleRadius]}
-        position={[0, CAPSULE_CENTER_Y, 0]}
+        args={[capsuleHalfHeight, capsuleRadius]}
+        position={[0, capsuleCenterY, 0]}
         friction={0}
         restitution={0}
       />

@@ -138,9 +138,11 @@ function Minimap() {
 
 function InteractionPrompt() {
   const nearestId = usePortalStore((state) => state.nearestInteractionId);
+  const npcNear = usePortalStore((state) => state.nearestNpcId !== null);
   const openPanel = usePortalStore((state) => state.openPanel);
   const point = nearestId ? interactions.find((entry) => entry.id === nearestId) : null;
-  if (!point) return null;
+  // The NPC prompt takes priority when an islander is in talking range.
+  if (!point || npcNear) return null;
 
   const meta = sectionMeta[point.section];
   const accent = meta.accent;
@@ -214,14 +216,14 @@ function NpcPrompt() {
         className="animate-prompt-in group pointer-events-auto flex items-center gap-3 rounded-2xl border border-cyan-300/45 bg-[#050b18]/85 py-2.5 pl-3 pr-4 text-left shadow-[0_0_46px_-14px_rgba(94,231,255,0.55),0_22px_55px_-18px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 sm:py-3 sm:pl-3.5 sm:pr-5"
       >
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-300 bg-cyan-300 font-mono text-base font-bold text-slate-950 shadow-[inset_0_-2px_0_rgba(0,0,0,0.25)] sm:h-11 sm:w-11">
-          F
+          E
         </span>
         <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-300/15 text-cyan-300 sm:flex">
           <MessageCircle className="h-5 w-5" />
         </span>
         <span className="min-w-0">
           <span className="block truncate font-mono text-[10px] uppercase tracking-[0.22em] text-cyan-300">
-            {npc.name} · {npc.role} · Press F or click
+            {npc.name} · {npc.role} · Press E or click
           </span>
           <span className="mt-0.5 flex items-center gap-1 font-display text-[15px] font-semibold text-white sm:text-base">
             Talk with NPC

@@ -27,7 +27,7 @@ function BrandMark({ className = "h-7 w-7" }: { className?: string }) {
 }
 
 export function WelcomeScreen() {
-  const startExperience = usePortalStore((state) => state.startExperience);
+  const startExperience = usePortalStore((state) => state.beginCharacterSelect);
   const controls = useMemo(() => uiCopy.welcome.controls, []);
 
   return (
@@ -103,7 +103,7 @@ export function WelcomeScreen() {
 
               <div className="pointer-events-auto flex items-center gap-2 text-xs text-slate-400">
                 <span className="kbd">Enter</span>
-                <span>or click to enter the world</span>
+                <span>or click to choose your character</span>
               </div>
             </div>
 

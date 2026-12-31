@@ -71,6 +71,7 @@ try {
   await waitFor("welcome", (s) => s.phase === "welcome");
   await shot("00-welcome");
   await page.getByRole("button", { name: /Start Exploring/i }).click();
+  await page.getByRole("button", { name: /Enter World/i }).click();
   await waitFor("playing + grounded", (s) => s.phase === "playing" && s.player.grounded);
   await waitFor("camera settled", cameraSettled, 90000);
   await page.waitForTimeout(1200);
