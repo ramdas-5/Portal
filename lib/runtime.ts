@@ -47,6 +47,11 @@ export const playerRuntime: PlayerRuntime = {
   viewDirZ: -1,
 };
 
+/** Live world positions of the wandering NPCs, updated every frame. */
+export const npcRuntime: {
+  positions: Record<string, { x: number; y: number; z: number }>;
+} = { positions: {} };
+
 export interface CameraRuntime {
   /** Orbit yaw: camera sits at target + (sin(yaw), ., cos(yaw)) * distance. */
   yaw: number;

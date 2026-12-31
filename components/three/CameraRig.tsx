@@ -39,6 +39,7 @@ interface CameraBlend {
 interface LookState {
   phase: string;
   activePanel: string | null;
+  activeNpcId: string | null;
   isPaused: boolean;
   isQuickNavOpen: boolean;
 }
@@ -48,6 +49,7 @@ function canLookNow(store: LookState): boolean {
   return (
     store.phase === "playing" &&
     store.activePanel === null &&
+    store.activeNpcId === null &&
     !store.isPaused &&
     !store.isQuickNavOpen
   );
@@ -290,6 +292,8 @@ export function CameraRig() {
      * closing that modal hands the capture straight back.
      */
     let relockAfterModal = false;
+    /** Tracks whether looking was allowed on the previous store change. */
+    let wasCanLook = canLookNow(usePortalStore.getState());
 
     const canLook = () => canLookNow(usePortalStore.getState());
 
@@ -336,12 +340,25 @@ export function CameraRig() {
       if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 2) {
         return;
       }
+      // Capture the mouse on the first press, so one click keeps the look locked
+      // with no button held. If the browser refuses the lock, the drag below still works.
+      if (
+        event.pointerType === "mouse" &&
+        event.button === 0 &&
+        !inputRuntime.hoveringInteractable
+      ) {
+        requestLock();
+      }
       inputRuntime.dragging = true;
       pointerId = event.pointerId;
       lastX = event.clientX;
       lastY = event.clientY;
       dragDistance = 0;
-      dom.setPointerCapture(event.pointerId);
+      try {
+        dom.setPointerCapture(event.pointerId);
+      } catch {
+        // The pointer can already be gone (or locked) when capture is requested.
+      }
       dom.style.cursor = "grabbing";
       event.preventDefault();
     };
@@ -375,16 +392,16 @@ export function CameraRig() {
       const wasClick = dragDistance < 8;
       dom.style.cursor = canLook() ? "grab" : "default";
 
-      // A plain left click on the world (not a drag, not on a beacon) captures the mouse,
-      // so looking around no longer requires holding the button down. Dragging still works
-      // whenever the cursor is free, including on browsers where pointer lock is unavailable.
+      // Fallback: if the lock request on press was refused, a plain left click
+      // asks again. Dragging still works whenever the cursor is free.
       if (
         wasClick &&
         event.type === "pointerup" &&
         event.pointerType === "mouse" &&
         event.button === 0 &&
         canLook() &&
-        !inputRuntime.hoveringInteractable
+        !inputRuntime.hoveringInteractable &&
+        document.pointerLockElement !== dom
       ) {
         requestLock();
       }
@@ -423,7 +440,7 @@ export function CameraRig() {
         if (canLook) {
           // The cursor is free while the game is playable again. If we still owe the
           // player a recapture (modal closed faster than the unlock event arrived), ask now;
-          // otherwise the player released the mouse on purpose (Esc) — forget it.
+          // otherwise the player released the mouse on purpose (Esc) — keep the cursor free.
           const wanted = relockAfterModal;
           relockAfterModal = false;
           if (wanted) {
@@ -431,6 +448,11 @@ export function CameraRig() {
           } else {
             store.setPointerLockPending(false);
           }
+        } else {
+          // A panel / menu took the cursor while we were captured: remember to
+          // hand the capture back as soon as the player closes it.
+          relockAfterModal = true;
+          store.setPointerLockPending(true);
         }
       }
     };
@@ -454,19 +476,26 @@ export function CameraRig() {
       const can = canLookNow(store);
       const locked = document.pointerLockElement === dom;
       if (!can && locked) {
+        // Panel / pause menu / Quick Nav took the cursor: remember to recapture on close.
         relockAfterModal = true;
         store.setPointerLockPending(true);
         document.exitPointerLock();
       } else if (can && relockAfterModal) {
         if (!locked) {
           relockAfterModal = false;
+          store.setPointerLockPending(false);
           requestLock();
         }
         // else: the unlock event is still on its way; onLockChange will hand the capture back.
+      } else if (can && !wasCanLook && !locked) {
+        // Started exploring or just closed a menu: keep the mouse captured so moving
+        // the mouse always rotates the camera (no click-and-hold needed).
+        requestLock();
       } else if (store.phase !== "playing") {
         relockAfterModal = false;
         store.setPointerLockPending(false);
       }
+      wasCanLook = can;
     };
     const unsubscribe = usePortalStore.subscribe(onStoreChange);
 
@@ -517,7 +546,7 @@ export function CameraRig() {
 
   /* Cursor reflects whether the camera can currently be dragged. */
   const overlayBlocking = usePortalStore(
-    (state) => state.activePanel !== null || state.isPaused || state.isQuickNavOpen,
+    (state) => state.activePanel !== null || state.activeNpcId !== null || state.isPaused || state.isQuickNavOpen,
   );
   useEffect(() => {
     const dom = gl.domElement;

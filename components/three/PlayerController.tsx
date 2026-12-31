@@ -17,6 +17,8 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.j
 import {
   WILD_ZONE,
   WORLD,
+  characterModels,
+  characterSkins,
   interactions,
   isInsideWorld,
   spawnPosition,
@@ -113,8 +115,14 @@ function createMemory(): ControllerMemory {
 
 export function PlayerController() {
   /* ----------------------------- assets ---------------------------- */
-  const characterGltf = useGLTF(CHARACTER_CFG.url);
-  const skinTexture = useTexture(CHARACTER_CFG.skinUrl);
+  const characterModelId = usePortalStore((state) => state.characterModel);
+  const characterSkinId = usePortalStore((state) => state.characterSkin);
+  const modelOption =
+    characterModels.find((option) => option.id === characterModelId) ?? characterModels[0];
+  const skinOption =
+    characterSkins.find((option) => option.id === characterSkinId) ?? characterSkins[0];
+  const characterGltf = useGLTF(modelOption.url);
+  const skinTexture = useTexture(skinOption.url);
   const animationGltfs = useLoader(GLTFLoader, ANIM_URLS as unknown as string[]) as GLTF[];
 
   /* --------------------------- visual model ------------------------ */
@@ -210,6 +218,11 @@ export function PlayerController() {
     return { mixer: newMixer, actions: map };
   }, [visual, clips]);
 
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  const mixerRef = useRef(mixer);
+  mixerRef.current = mixer;
+
   useEffect(
     () => () => {
       // Only pause playback here. Uncaching the root would strip the mixer's
@@ -273,6 +286,7 @@ export function PlayerController() {
     const canControl =
       store.phase === "playing" &&
       store.activePanel === null &&
+      store.activeNpcId === null &&
       !store.isPaused &&
       !store.isQuickNavOpen;
 
@@ -485,7 +499,10 @@ export function PlayerController() {
   useFrame((_, delta) => {
     const store = usePortalStore.getState();
     const frozen =
-      store.activePanel !== null || store.isPaused || store.isQuickNavOpen;
+      store.activePanel !== null ||
+      store.activeNpcId !== null ||
+      store.isPaused ||
+      store.isQuickNavOpen;
     if (frozen) return;
 
     const s = memoryRef.current;
@@ -511,6 +528,7 @@ export function PlayerController() {
       const active =
         store.phase === "playing" &&
         store.activePanel === null &&
+        store.activeNpcId === null &&
         !store.isPaused &&
         !store.isQuickNavOpen;
       if (!active) return;
@@ -607,12 +625,24 @@ export function PlayerController() {
       visualRef.current.scale.set(1, 1, 1);
     }
     // Reset every action so the explorer starts in a clean Idle pose.
+    const currentActions = actionsRef.current;
+    for (const key of Object.keys(currentActions) as AnimationState[]) {
+      currentActions[key].stop();
+    }
+    currentActions.idle.reset().setEffectiveWeight(1).play();
+    mixerRef.current.setTime(0);
+  }, [teleport]);
+
+  /* When the player picks a different character model or outfit, start its
+     animation cleanly without moving the explorer. */
+  useEffect(() => {
     for (const key of Object.keys(actions) as AnimationState[]) {
       actions[key].stop();
     }
     actions.idle.reset().setEffectiveWeight(1).play();
     mixer.setTime(0);
-  }, [teleport, actions, mixer]);
+    memoryRef.current.anim = "idle";
+  }, [actions, mixer]);
 
   /* --------------------------- view mode --------------------------- */
   const viewMode = usePortalStore((state) => state.viewMode);

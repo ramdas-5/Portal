@@ -1,7 +1,14 @@
 "use client";
 
 import { create } from "zustand";
-import { WORLD, interactionBySection, spawnPosition, zones } from "@/data/world";
+import {
+  DEFAULT_CHARACTER_MODEL,
+  DEFAULT_CHARACTER_SKIN,
+  WORLD,
+  interactionBySection,
+  spawnPosition,
+  zones,
+} from "@/data/world";
 import { cameraRuntime, inputRuntime } from "@/lib/runtime";
 import { clamp } from "@/lib/utils";
 import type { Phase, SectionId, TeleportRequest, Vec3, ViewMode } from "@/types";
@@ -53,6 +60,14 @@ export interface PortalState {
   viewMode: ViewMode;
   /** Id of the nearest interactable beacon (within its radius), or null. */
   nearestInteractionId: string | null;
+  /** Id of the nearest NPC (within talking distance), or null. */
+  nearestNpcId: string | null;
+  /** Id of the NPC whose dialogue panel is open, or null. */
+  activeNpcId: string | null;
+  /** Selected explorer character model id. */
+  characterModel: string;
+  /** Selected explorer outfit / skin id. */
+  characterSkin: string;
   /** Id of the zone the player is currently standing in. */
   zoneId: string;
   /** Pending teleport consumed by the character controller. */
@@ -87,6 +102,13 @@ export interface PortalState {
   openQuickNav: () => void;
   closeQuickNav: () => void;
   setNearestInteraction: (id: string | null) => void;
+  setNearestNpc: (id: string | null) => void;
+  /** Open the dialogue panel for an NPC (F key). */
+  openNpcDialog: (id: string) => void;
+  /** Close the NPC dialogue panel (F / Esc). */
+  closeNpcDialog: () => void;
+  setCharacterModel: (id: string) => void;
+  setCharacterSkin: (id: string) => void;
   setZone: (id: string) => void;
   /** Teleport the player to a section's landmark (and optionally open its panel). */
   travelTo: (section: SectionId, openPanel?: boolean) => void;
@@ -117,6 +139,10 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
   pointerLockPending: false,
   viewMode: "third",
   nearestInteractionId: null,
+  nearestNpcId: null,
+  activeNpcId: null,
+  characterModel: DEFAULT_CHARACTER_MODEL,
+  characterSkin: DEFAULT_CHARACTER_SKIN,
   zoneId: "zone-about",
   teleport: null,
   transitionKey: 0,
@@ -145,6 +171,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
       isPaused: false,
       isQuickNavOpen: false,
       isCrouching: false,
+      activeNpcId: null,
       pointerLockPending: false,
     });
   },
@@ -158,8 +185,10 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
       isPaused: false,
       isQuickNavOpen: false,
       isCrouching: false,
+      activeNpcId: null,
       pointerLockPending: false,
       nearestInteractionId: null,
+      nearestNpcId: null,
       zoneId: "zone-about",
       teleport: makeTeleport(spawnPosition, WORLD.spawn.cameraYaw),
       transitionKey: transitionCounter,
@@ -175,8 +204,10 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
       isPaused: false,
       isQuickNavOpen: false,
       isCrouching: false,
+      activeNpcId: null,
       pointerLockPending: false,
       nearestInteractionId: null,
+      nearestNpcId: null,
       zoneId: "zone-about",
       teleport: makeTeleport(spawnPosition, WORLD.spawn.cameraYaw),
       transitionKey: transitionCounter,
@@ -187,7 +218,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
     const state = get();
     if (state.phase !== "playing" || state.activePanel === section) return;
     inputRuntime.reset();
-    set({ activePanel: section, isQuickNavOpen: false, isCrouching: false });
+    set({ activePanel: section, isQuickNavOpen: false, isCrouching: false, activeNpcId: null });
   },
 
   closePanel: () => {
@@ -199,7 +230,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
   pause: () => {
     if (get().phase !== "playing" || get().isPaused) return;
     inputRuntime.reset();
-    set({ isPaused: true, isQuickNavOpen: false, isCrouching: false });
+    set({ isPaused: true, isQuickNavOpen: false, isCrouching: false, activeNpcId: null });
   },
 
   resume: () => {
@@ -220,7 +251,13 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
 
   toggleCrouch: () => {
     const state = get();
-    if (state.phase !== "playing" || state.isPaused || state.isQuickNavOpen || state.activePanel !== null) {
+    if (
+      state.phase !== "playing" ||
+      state.isPaused ||
+      state.isQuickNavOpen ||
+      state.activePanel !== null ||
+      state.activeNpcId !== null
+    ) {
       return;
     }
     set({ isCrouching: !state.isCrouching });
@@ -262,7 +299,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
     const state = get();
     if (state.phase !== "playing") return;
     inputRuntime.reset();
-    set({ isQuickNavOpen: true, isPaused: false, isCrouching: false });
+    set({ isQuickNavOpen: true, isPaused: false, isCrouching: false, activeNpcId: null });
   },
 
   closeQuickNav: () => {
@@ -274,6 +311,36 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
   setNearestInteraction: (id) => {
     if (get().nearestInteractionId === id) return;
     set({ nearestInteractionId: id });
+  },
+
+  setNearestNpc: (id) => {
+    if (get().nearestNpcId === id) return;
+    set({ nearestNpcId: id });
+  },
+
+  openNpcDialog: (id) => {
+    const state = get();
+    if (state.phase !== "playing" || state.activePanel !== null || state.isPaused || state.isQuickNavOpen) {
+      return;
+    }
+    inputRuntime.reset();
+    set({ activeNpcId: id, isCrouching: false });
+  },
+
+  closeNpcDialog: () => {
+    if (get().activeNpcId === null) return;
+    inputRuntime.reset();
+    set({ activeNpcId: null });
+  },
+
+  setCharacterModel: (id) => {
+    if (get().characterModel === id) return;
+    set({ characterModel: id });
+  },
+
+  setCharacterSkin: (id) => {
+    if (get().characterSkin === id) return;
+    set({ characterSkin: id });
   },
 
   setZone: (id) => {
@@ -292,6 +359,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
       isQuickNavOpen: false,
       isPaused: false,
       isCrouching: false,
+      activeNpcId: null,
       activePanel: openPanel ? section : null,
       nearestInteractionId: point.id,
       zoneId: zone?.id ?? get().zoneId,
@@ -305,6 +373,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
     transitionCounter += 1;
     set({
       activePanel: null,
+      activeNpcId: null,
       isPaused: false,
       isQuickNavOpen: false,
       isCrouching: false,
@@ -320,6 +389,7 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
     transitionCounter += 1;
     set((state) => ({
       isCrouching: false,
+      activeNpcId: null,
       nearestInteractionId: null,
       zoneId: "zone-about",
       teleport: makeTeleport(spawnPosition, WORLD.spawn.cameraYaw),
@@ -330,7 +400,9 @@ export const usePortalStore = create<PortalState>()((set, get) => ({
 
   handleEscape: () => {
     const state = get();
-    if (state.activePanel !== null) {
+    if (state.activeNpcId !== null) {
+      state.closeNpcDialog();
+    } else if (state.activePanel !== null) {
       state.closePanel();
     } else if (state.isQuickNavOpen) {
       state.closeQuickNav();

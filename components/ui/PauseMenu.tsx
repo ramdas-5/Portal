@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { uiCopy } from "@/data/portfolio";
+import { characterModels, characterSkins } from "@/data/world";
 import { cn } from "@/lib/utils";
 import { usePortalStore } from "@/store/usePortalStore";
 
@@ -64,6 +65,10 @@ export function PauseMenu() {
   const openQuickNav = usePortalStore((state) => state.openQuickNav);
   const settings = usePortalStore((state) => state.settings);
   const updateSettings = usePortalStore((state) => state.updateSettings);
+  const characterModel = usePortalStore((state) => state.characterModel);
+  const characterSkin = usePortalStore((state) => state.characterSkin);
+  const setCharacterModel = usePortalStore((state) => state.setCharacterModel);
+  const setCharacterSkin = usePortalStore((state) => state.setCharacterSkin);
   const resumeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -287,6 +292,66 @@ export function PauseMenu() {
                   label="Minimap"
                   hint="Show the island map in the HUD."
                 />
+              </div>
+
+              {/* character picker */}
+              <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3.5">
+                <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-slate-500">
+                  Explorer character
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Choose your own look. It changes as soon as you close this menu.
+                </p>
+
+                <div className="mt-3">
+                  <div className="text-xs font-medium text-slate-300">Body</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {characterModels.map((option) => {
+                      const active = characterModel === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => setCharacterModel(option.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            "rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                            active
+                              ? "border-cyan-300 bg-cyan-300 text-slate-950"
+                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-cyan-300/35 hover:text-white",
+                          )}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <div className="text-xs font-medium text-slate-300">Outfit</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {characterSkins.map((option) => {
+                      const active = characterSkin === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => setCharacterSkin(option.id)}
+                          aria-pressed={active}
+                          className={cn(
+                            "rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                            active
+                              ? "border-cyan-300 bg-cyan-300 text-slate-950"
+                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-cyan-300/35 hover:text-white",
+                          )}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           </section>

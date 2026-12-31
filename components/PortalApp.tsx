@@ -6,6 +6,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ErrorOverlay, type ErrorVariant } from "@/components/ui/ErrorOverlay";
 import { Hud } from "@/components/ui/Hud";
 import { InfoPanel } from "@/components/ui/InfoPanel";
+import { NpcDialog } from "@/components/ui/NpcDialog";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { PauseMenu } from "@/components/ui/PauseMenu";
 import { QuickNav } from "@/components/ui/QuickNav";
@@ -94,7 +95,10 @@ export default function PortalApp() {
       if (store.phase !== "playing") return;
 
       const overlayOpen =
-        store.activePanel !== null || store.isPaused || store.isQuickNavOpen;
+        store.activePanel !== null ||
+        store.activeNpcId !== null ||
+        store.isPaused ||
+        store.isQuickNavOpen;
 
       if (event.code === "KeyV" && !event.repeat && !overlayOpen) {
         event.preventDefault();
@@ -102,13 +106,34 @@ export default function PortalApp() {
         return;
       }
 
-      if (event.code === "KeyE" && !event.repeat && !overlayOpen) {
+      if (event.code === "KeyE" && !event.repeat) {
+        // E toggles the open information panel: press E again to close it.
+        if (store.activePanel !== null) {
+          event.preventDefault();
+          store.closePanel();
+          return;
+        }
+        if (store.isPaused || store.isQuickNavOpen || store.activeNpcId !== null) return;
         const point = store.nearestInteractionId
           ? interactionById[store.nearestInteractionId]
           : null;
         if (point) {
           event.preventDefault();
           store.openPanel(point.section);
+        }
+        return;
+      }
+
+      if (event.code === "KeyF" && !event.repeat) {
+        // F talks to the nearest NPC, and closes the dialogue when it is open.
+        if (store.activeNpcId !== null) {
+          event.preventDefault();
+          store.closeNpcDialog();
+          return;
+        }
+        if (!overlayOpen && store.nearestNpcId) {
+          event.preventDefault();
+          store.openNpcDialog(store.nearestNpcId);
         }
         return;
       }
@@ -150,6 +175,7 @@ export default function PortalApp() {
       {!fatal && (
         <>
           <InfoPanel />
+          <NpcDialog />
           <QuickNav />
           <PauseMenu />
           <TransitionOverlay />

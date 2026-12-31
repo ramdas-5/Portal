@@ -130,9 +130,10 @@ export const WORLD: WorldConfig = {
       run: "/models/character/run.glb",
       jump: "/models/character/jump.glb",
     },
-    height: 5.6,
-    capsuleRadius: 0.9,
-    capsuleHalfHeight: 1.85,
+    // Kept short enough to pass under every arch, gate and tunnel on the island.
+    height: 2.6,
+    capsuleRadius: 0.45,
+    capsuleHalfHeight: 0.85,
     modelYawOffset: 0,
     animationSpeed: 1.15,
     runAnimationBoost: 1.5,
@@ -164,10 +165,10 @@ export const WORLD: WorldConfig = {
     fov: 50,
     near: 0.3,
     far: 1400,
-    targetHeight: 4.0,
-    crouchTargetHeight: 2.7,
-    firstPersonEyeHeight: 4.9,
-    firstPersonCrouchEyeHeight: 3.25,
+    targetHeight: 1.95,
+    crouchTargetHeight: 1.35,
+    firstPersonEyeHeight: 2.3,
+    firstPersonCrouchEyeHeight: 1.55,
     firstPersonPitchLimit: 1.15,
     viewBlendSeconds: 0.5,
     distance: 15.5,
@@ -340,3 +341,38 @@ export function isInsideWorld(x: number, z: number): boolean {
 }
 
 export const spawnPosition: Vec3 = WORLD.spawn.position;
+
+/* ------------------------------------------------------------------ */
+/*  EXPLORER CHARACTER OPTIONS                                         */
+/*  Players can pick any body shape and outfit in the pause menu.      */
+/* ------------------------------------------------------------------ */
+
+export interface CharacterModelOption {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface CharacterSkinOption {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export const characterModels: CharacterModelOption[] = [
+  { id: "feminine", label: "Feminine", url: "/models/character/character.glb" },
+  { id: "medium", label: "Medium", url: "/models/character/character-medium.glb" },
+  { id: "large", label: "Large", url: "/models/character/character-large.glb" },
+  { id: "small", label: "Small", url: "/models/character/character-small.glb" },
+];
+
+export const characterSkins: CharacterSkinOption[] = [
+  { id: "cyborg", label: "Cyborg", url: "/models/character/skin.png" },
+  { id: "adventurer", label: "Adventurer", url: "/models/character/adventurer.png" },
+  { id: "skater-feminine", label: "Skater F", url: "/models/character/skater-feminine.png" },
+  { id: "skater-masculine", label: "Skater M", url: "/models/character/skater-masculine.png" },
+  { id: "criminal", label: "Criminal", url: "/models/character/criminal-masculine.png" },
+];
+
+export const DEFAULT_CHARACTER_MODEL = characterModels[0].id;
+export const DEFAULT_CHARACTER_SKIN = characterSkins[0].id;

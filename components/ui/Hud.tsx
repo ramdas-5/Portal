@@ -6,10 +6,12 @@ import {
   Eye,
   Map as MapIcon,
   MapPin,
+  MessageCircle,
   MousePointer2,
   Pause,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { findNpc } from "@/data/npcs";
 import { sectionMeta } from "@/data/portfolio";
 import { WILD_ZONE, WORLD, interactions, zones } from "@/data/world";
 import { playerRuntime } from "@/lib/runtime";
@@ -185,6 +187,52 @@ function InteractionPrompt() {
   );
 }
 
+function NpcPrompt() {
+  const nearestNpcId = usePortalStore((state) => state.nearestNpcId);
+  const nearestInteractionId = usePortalStore((state) => state.nearestInteractionId);
+  const activeNpcId = usePortalStore((state) => state.activeNpcId);
+  const openNpcDialog = usePortalStore((state) => state.openNpcDialog);
+  const overlayOpen = usePortalStore(
+    (state) => state.activePanel !== null || state.isPaused || state.isQuickNavOpen,
+  );
+  const npc = findNpc(nearestNpcId);
+  if (!npc || activeNpcId !== null || overlayOpen) return null;
+  const hasBeacon = nearestInteractionId !== null;
+
+  return (
+    <div
+      className={
+        hasBeacon
+          ? "pointer-events-none absolute bottom-24 left-1/2 z-10 -translate-x-1/2 px-4 sm:bottom-28"
+          : "pointer-events-none absolute bottom-6 left-1/2 z-10 -translate-x-1/2 px-4 sm:bottom-8"
+      }
+    >
+      <button
+        key={npc.id}
+        type="button"
+        onClick={() => openNpcDialog(npc.id)}
+        className="animate-prompt-in group pointer-events-auto flex items-center gap-3 rounded-2xl border border-cyan-300/45 bg-[#050b18]/85 py-2.5 pl-3 pr-4 text-left shadow-[0_0_46px_-14px_rgba(94,231,255,0.55),0_22px_55px_-18px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 sm:py-3 sm:pl-3.5 sm:pr-5"
+      >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-300 bg-cyan-300 font-mono text-base font-bold text-slate-950 shadow-[inset_0_-2px_0_rgba(0,0,0,0.25)] sm:h-11 sm:w-11">
+          F
+        </span>
+        <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-300/15 text-cyan-300 sm:flex">
+          <MessageCircle className="h-5 w-5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate font-mono text-[10px] uppercase tracking-[0.22em] text-cyan-300">
+            {npc.name} · {npc.role} · Press F or click
+          </span>
+          <span className="mt-0.5 flex items-center gap-1 font-display text-[15px] font-semibold text-white sm:text-base">
+            Talk with NPC
+            <ChevronRight className="h-4 w-4 text-slate-400 transition-transform duration-200 group-hover:translate-x-0.5" />
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
 const VIEW_OPTIONS: { mode: ViewMode; short: string; label: string; hint: string }[] = [
   { mode: "third", short: "3rd", label: "Third-person view", hint: "Behind the explorer" },
   { mode: "first", short: "1st", label: "First-person view", hint: "Through their eyes" },
@@ -244,6 +292,7 @@ function ControlHints() {
         viewMode === "third" ? "View · 3rd" : viewMode === "first" ? "View · 1st" : "View · 2nd",
     },
     { keys: ["E"], label: "Interact" },
+    { keys: ["F"], label: "Talk to NPC" },
     { keys: ["Esc"], label: isLocked ? "Free mouse" : "Pause" },
   ];
   return (
@@ -270,12 +319,18 @@ export function Hud() {
   const pause = usePortalStore((state) => state.pause);
   const showHints = usePortalStore((state) => state.settings.showControlHints);
   const showMinimap = usePortalStore((state) => state.settings.showMinimap);
-  const prompted = usePortalStore((state) => state.nearestInteractionId !== null);
+  const prompted = usePortalStore(
+    (state) => state.nearestInteractionId !== null || state.nearestNpcId !== null,
+  );
   const isCrouching = usePortalStore((state) => state.isCrouching);
   const isPointerLocked = usePortalStore((state) => state.isPointerLocked);
   const pointerLockPending = usePortalStore((state) => state.pointerLockPending);
   const overlayOpen = usePortalStore(
-    (state) => state.activePanel !== null || state.isPaused || state.isQuickNavOpen,
+    (state) =>
+      state.activePanel !== null ||
+      state.activeNpcId !== null ||
+      state.isPaused ||
+      state.isQuickNavOpen,
   );
 
   const zone = zoneId === WILD_ZONE.id ? WILD_ZONE : zones.find((z) => z.id === zoneId) ?? WILD_ZONE;
@@ -393,8 +448,9 @@ export function Hud() {
       {/* bottom-left: control hints */}
       {showHints && <ControlHints />}
 
-      {/* bottom-center: proximity prompt */}
+      {/* bottom-center: proximity prompts */}
       <InteractionPrompt />
+      <NpcPrompt />
 
       {/* bottom-right: minimap — on smaller screens it lifts above the interaction prompt */}
       {showMinimap && (
