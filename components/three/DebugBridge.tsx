@@ -42,6 +42,10 @@ export interface PortalDebugApi {
   cycleViewMode: () => void;
   /** Cast a ray from a world point along a direction; returns distance to the first hit. */
   raycast: (origin: Vec3, direction: Vec3, maxDistance?: number) => number | null;
+  /** Cast a ray that only hits the island map mesh (ignores houses / dynamic bodies). */
+  mapRaycast: (origin: Vec3, direction: Vec3, maxDistance?: number) => number | null;
+  /** Nearest reachable navigation cell to a world XZ point (ground height). */
+  navInfo: (x: number, z: number) => { x: number; y: number; z: number; idx: number } | null;
   /** Send the player to a point below the island to exercise fall recovery. */
   dropPlayer: () => void;
   /** Project a world-space point to viewport pixels (for pointer-driven tests). */
@@ -119,6 +123,7 @@ export function DebugBridge() {
             ready: navGrid.ready,
             progress: navGrid.progress,
             walkable: navGrid.walkableList?.length ?? 0,
+            main: navGrid.mainList?.length ?? 0,
             reject: navGrid.reject,
             playerCollider: playerRuntime.colliderHandle,
           },
@@ -232,6 +237,32 @@ export function DebugBridge() {
           (collider) => collider.shape?.type !== 2 && collider.handle !== exclude,
         );
         return hit ? hit.timeOfImpact : null;
+      },
+      mapRaycast: (origin: Vec3, direction: Vec3, maxDistance = 60) => {
+        const dir = new THREE.Vector3(...direction).normalize();
+        const ray = new rapier.Ray(
+          { x: origin[0], y: origin[1], z: origin[2] },
+          { x: dir.x, y: dir.y, z: dir.z },
+        );
+        const exclude = playerRuntime.colliderHandle;
+        const hit = world.castRay(
+          ray,
+          maxDistance,
+          true,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (collider: any) => collider.shape?.type !== 2 && collider.handle !== exclude && collider.parent()?.userData?.kind === "building",
+        );
+        return hit ? hit.timeOfImpact : null;
+      },
+      navInfo: (x, z) => {
+        const idx = navGrid.nearestWalkableIndex(x, z, 5);
+        if (idx < 0) return null;
+        const c = navGrid.centerOf(idx);
+        return { x: c.x, y: navGrid.height[idx], z: c.z, idx };
       },
       dropPlayer: () => {
         usePortalStore.setState({

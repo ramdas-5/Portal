@@ -29,6 +29,9 @@ const NPC_TALK_RADIUS = 4.8;
 const WALK_CADENCE = 2.2;
 const RUN_CADENCE = 4.4;
 
+/** Evenly spread NPC spawn points (computed once after the nav grid is ready). */
+let spawnSpots: NavPoint[] | null = null;
+
 function hashSeed(text: string): number {
   let hash = 2166136261;
   for (let i = 0; i < text.length; i += 1) {
@@ -104,6 +107,8 @@ interface NpcMemory {
   stuckTime: number;
   lastX: number;
   lastZ: number;
+  /** Consecutive failed path requests (used to recover a stranded NPC). */
+  failCount: number;
   weights: { idle: number; walk: number; run: number };
 }
 
@@ -211,17 +216,22 @@ function Npc({ definition }: { definition: NpcDefinition }) {
     stuckTime: 0,
     lastX: 0,
     lastZ: 0,
+    failCount: 0,
     weights: { idle: 1, walk: 0, run: 0 },
   });
+
+  /** Pick a random roaming target anywhere on the reachable map. */
+  const randomPoint = (m: NpcMemory, forceLong = false): NavPoint | null =>
+    navGrid.randomWalkablePoint(
+      m.rng,
+      forceLong ? { x: m.x, z: m.z, minDist: 14 } : undefined,
+    );
 
   const choosePath = (m: NpcMemory, forceLong = false): boolean => {
     if (!navGrid.ready) return false;
     // Try a few targets: some open cells can be cut off by walls / narrow gaps.
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const target = navGrid.randomWalkablePoint(
-        m.rng,
-        forceLong ? { x: m.x, z: m.z, minDist: 14 } : undefined,
-      );
+      const target = randomPoint(m, forceLong);
       if (!target) continue;
       const path = navGrid.findPath(m.x, m.z, target.x, target.z);
       if (!path || path.length === 0) continue;
@@ -253,10 +263,14 @@ function Npc({ definition }: { definition: NpcDefinition }) {
 
     if (!m.placed) {
       if (!navGrid.ready) return;
-      const spot = navGrid.randomWalkablePoint(m.rng);
+      // Spread the NPCs evenly over the whole map: one shared, evenly spaced
+      // spawn point per NPC (farthest-point sampling over the walkable cells).
+      if (!spawnSpots) spawnSpots = navGrid.spreadPoints(npcs.length);
+      const npcIndex = Math.max(0, npcs.findIndex((n) => n.id === definition.id));
+      const spot = spawnSpots[npcIndex] ?? randomPoint(m) ?? navGrid.randomWalkablePoint(m.rng);
       if (!spot) return;
       m.x = spot.x;
-      m.y = spot.y;
+      m.y = navGrid.groundAt(spot.x, spot.z, spot.y) ?? spot.y;
       m.z = spot.z;
       m.placed = true;
       m.wait = 0.3 + m.rng() * 1.5;
@@ -287,7 +301,24 @@ function Npc({ definition }: { definition: NpcDefinition }) {
           m.wait = Math.max(0, m.wait - delta);
           m.state = "idle";
         } else if (!m.path) {
-          if (!choosePath(m, true)) {
+          if (choosePath(m, true)) {
+            m.failCount = 0;
+          } else {
+            m.failCount += 1;
+            if (m.failCount >= 3) {
+              // Stranded (e.g. pushed off the nav grid): re-place on solid ground.
+              const spot = randomPoint(m) ?? navGrid.randomWalkablePoint(m.rng);
+              if (spot) {
+                m.x = spot.x;
+                m.z = spot.z;
+                m.y = navGrid.groundAt(spot.x, spot.z, spot.y) ?? spot.y;
+                m.path = null;
+                m.stuckTime = 0;
+                m.lastX = spot.x;
+                m.lastZ = spot.z;
+              }
+              m.failCount = 0;
+            }
             m.wait = 0.6;
             m.state = "idle";
           }
@@ -350,18 +381,58 @@ function Npc({ definition }: { definition: NpcDefinition }) {
               const crowd = Math.min(1, Math.hypot(pushX, pushZ));
               speed = baseSpeed * (1 - crowd * 0.45);
               const step = Math.min(dist, speed * delta);
-              m.x += dirX * step;
-              m.z += dirZ * step;
-              const targetY = waypoint.y;
-              m.y += (targetY - m.y) * dampFactor(12, delta);
-              m.targetFacing = Math.atan2(dirX, dirZ);
-              moving = true;
-              mode = m.state === "run" ? "run" : "walk";
-              m.currentSpeed = speed;
+
+              // Validate every movement step against the sampled nav grid and
+              // the real collision surface. This keeps NPCs on solid ground:
+              // they never cut across gaps/walls or float after a cliff edge.
+              const tryMove = (mx: number, mz: number): boolean => {
+                const nx = m.x + mx;
+                const nz = m.z + mz;
+                const fromIdx = navGrid.walkableCellAt(m.x, m.z);
+                const toIdx = navGrid.walkableCellAt(nx, nz);
+                if (fromIdx < 0 || toIdx < 0) return false;
+                if (fromIdx !== toIdx && !navGrid.stepOpen(fromIdx, toIdx)) return false;
+                const groundY = navGrid.groundAt(nx, nz, m.y);
+                if (groundY === null) return false;
+                if (Math.abs(groundY - navGrid.height[toIdx]) > 2.0) return false;
+                if (groundY > m.y + 1.05 || groundY < m.y - 1.8) return false;
+                m.x = nx;
+                m.z = nz;
+                m.y = groundY;
+                return true;
+              };
+
+              const baseDirX = dx / dist;
+              const baseDirZ = dz / dist;
+              const attempts: [number, number][] = [
+                [dirX, dirZ],
+                [baseDirX, baseDirZ],
+                [baseDirX, 0],
+                [0, baseDirZ],
+              ];
+              let moved = false;
+              let usedDirX = baseDirX;
+              let usedDirZ = baseDirZ;
+              for (const [ax, az] of attempts) {
+                const len = Math.hypot(ax, az);
+                if (len < 0.001) continue;
+                if (tryMove((ax / len) * step, (az / len) * step)) {
+                  moved = true;
+                  usedDirX = ax / len;
+                  usedDirZ = az / len;
+                  break;
+                }
+              }
+              if (moved) {
+                m.targetFacing = Math.atan2(usedDirX, usedDirZ);
+                moving = true;
+                mode = m.state === "run" ? "run" : "walk";
+                m.currentSpeed = speed;
+              }
 
               // Stuck detection → repath.
-              const moved = Math.hypot(m.x - m.lastX, m.z - m.lastZ);
-              if (moved < speed * delta * 0.25) {
+              const movedDist = Math.hypot(m.x - m.lastX, m.z - m.lastZ);
+              if (!moved || movedDist < speed * delta * 0.25) {
                 m.stuckTime += delta;
                 if (m.stuckTime > 1.1) {
                   m.path = null;

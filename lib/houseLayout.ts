@@ -220,9 +220,9 @@ function planForRoom(type: string, rng: () => number): RoomPlanItem[] {
       const nightstand = pick(rng, ["sideTableDrawers", "sideTable"]);
       const wardrobe = pick(rng, ["bookcaseClosedDoors", "bookcaseClosed", "bookcaseClosedWide"]);
       return [
-        { assetIds: [bed], weight: "primary" },
-        { assetIds: [nightstand], weight: "primary" },
-        { assetIds: [wardrobe], weight: "extra" },
+        { assetIds: [bed, "bedSingle", "bedBunk"], weight: "primary" },
+        { assetIds: [nightstand, "sideTable"], weight: "primary" },
+        { assetIds: [wardrobe, "bookcaseClosed"], weight: "extra" },
         { assetIds: ["pillow"], weight: "extra" },
         { assetIds: ["lampRoundTable"], weight: "extra", surfaceOn: ["sideTableDrawers", "sideTable"] },
         { assetIds: ["rugRound", "rugRounded"], weight: "extra" },
@@ -233,14 +233,15 @@ function planForRoom(type: string, rng: () => number): RoomPlanItem[] {
       const table = pick(rng, ["tableCoffee", "tableCoffeeGlass"]);
       const rug = pick(rng, ["rugRectangle", "rugRounded", "rugRound"]);
       return [
-        { assetIds: [sofa], weight: "primary" },
+        { assetIds: [sofa, "loungeChair"], weight: "primary" },
         { assetIds: [table], weight: "primary" },
         { assetIds: ["cabinetTelevision"], weight: "extra" },
         { assetIds: ["televisionModern"], weight: "extra", surfaceOn: ["cabinetTelevision"] },
         { assetIds: [rug], weight: "extra" },
         { assetIds: ["pottedPlant"], weight: "extra" },
         { assetIds: ["lampRoundFloor"], weight: "extra" },
-        { assetIds: ["loungeChair", "loungeChairRelax"], weight: "extra" },
+        { assetIds: ["loungeChair"], weight: "extra" },
+        { assetIds: ["sideTable"], weight: "extra" },
       ];
     }
     case "kitchen": {
@@ -249,7 +250,7 @@ function planForRoom(type: string, rng: () => number): RoomPlanItem[] {
       const cooking = pick(rng, ["kitchenStove", "kitchenSink"]);
       const dining = pick(rng, ["table", "tableCloth"]);
       return [
-        { assetIds: [fridge], weight: "primary" },
+        { assetIds: [fridge, "kitchenFridgeSmall"], weight: "primary" },
         { assetIds: [counter], weight: "primary" },
         { assetIds: [cooking], weight: "primary" },
         { assetIds: [dining], weight: "primary" },
@@ -265,13 +266,13 @@ function planForRoom(type: string, rng: () => number): RoomPlanItem[] {
       const bookshelf = pick(rng, ["bookcaseClosedWide", "bookcaseOpen"]);
       return [
         { assetIds: ["desk"], weight: "primary" },
-        { assetIds: ["chairDesk"], weight: "primary" },
-        { assetIds: [bookshelf], weight: "extra" },
+        { assetIds: ["chairDesk", "chair"], weight: "primary" },
+        { assetIds: [bookshelf, "bookcaseOpen"], weight: "extra" },
         { assetIds: ["computerScreen"], weight: "extra", surfaceOn: ["desk"] },
         { assetIds: ["computerKeyboard"], weight: "extra", surfaceOn: ["desk"] },
         { assetIds: ["lampSquareTable"], weight: "extra", surfaceOn: ["desk"] },
-        { assetIds: ["plantSmall1", "plantSmall2"], weight: "extra" },
-        { assetIds: ["rugSquare", "rugRound"], weight: "extra" },
+        { assetIds: ["pottedPlant"], weight: "extra" },
+        { assetIds: ["rugRectangle", "rugRound"], weight: "extra" },
       ];
     }
   }
@@ -351,6 +352,14 @@ function floorCandidates(room: Rect, asset: FurnitureAsset, rng: () => number): 
   return result;
 }
 
+/** Extra pieces tried after the main plan so no room looks empty. */
+const FILL_POOL: Record<string, string[]> = {
+  bedroom: ["bookcaseClosed", "bookcaseClosedDoors", "rugRound", "rugRounded", "pottedPlant", "loungeChair", "sideTable"],
+  living: ["pottedPlant", "loungeChair", "rugRounded", "sideTable", "bookcaseClosed", "lampRoundFloor", "chair"],
+  study: ["bookcaseOpen", "bookcaseClosedWide", "rugRectangle", "rugRound", "pottedPlant", "loungeChair", "sideTable"],
+  kitchen: ["stoolBar", "trashcan", "chair", "pottedPlant", "rugRounded", "sideTable"],
+};
+
 export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
   const rng = mulberry32(hashString(house.id) || 1);
   const doors = collectDoorClearances(house);
@@ -358,25 +367,21 @@ export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
   const solidRects = new Map<string, Rect>();
   let counter = 0;
 
-  const doorClear = (rect: Rect) => clearsDoors(rect, doors);
-
   for (const room of house.rooms) {
     const [x0, z0, x1, z1] = room.bounds;
     const roomRect: Rect = { x0, z0, x1, z1 };
-    const plan = planForRoom(room.type, rng);
+    const doorClear = (rect: Rect) => clearsDoors(rect, doors);
 
-    for (const item of plan) {
-      const assetId = item.assetIds[0];
+    const placeOne = (assetId: string, surfaceOn?: string[]): boolean => {
       const asset = FURNITURE[assetId];
-      if (!asset) continue;
+      if (!asset) return false;
 
       // Surface items sit on top of a previously placed supporting piece.
-      if (item.surfaceOn) {
+      if (surfaceOn) {
         const parent = placements.find(
-          (p) => p.roomId === room.id && item.surfaceOn!.includes(p.assetId),
+          (p) => p.roomId === room.id && surfaceOn.includes(p.assetId),
         );
-        if (!parent) continue;
-        const parentAsset = FURNITURE[parent.assetId];
+        if (!parent) return false;
         const surfaceCount = placements.filter((p) => p.y > 0.05 && p.roomId === room.id).length;
         const offset = (surfaceCount % 3 - 1) * Math.min(0.35, parent.halfX * 0.45);
         const yaw = parent.yaw;
@@ -398,22 +403,17 @@ export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
           height: asset.h * furnitureScale(asset.id),
           solid: false,
         });
-        continue;
+        return true;
       }
 
       const isDecor = asset.slot === "decor" || asset.slot === "surface";
-      const margin = isDecor ? 0.4 : 0.18;
-
+      const margin = isDecor ? 0.4 : 0.14;
       const candidates =
         asset.slot === "wall"
           ? wallCandidates(roomRect, asset, margin)
           : floorCandidates(roomRect, asset, rng);
 
-      // Primary wall pieces start from a random wall segment for variety.
-      const ordered = candidates;
-      let placed = false;
-
-      for (const cand of ordered) {
+      for (const cand of candidates) {
         const fp = footprintsAt(asset, cand.x, cand.z, cand.yaw);
         const rect: Rect = {
           x0: cand.x - fp.halfX,
@@ -423,10 +423,10 @@ export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
         };
         // Must stay inside the room.
         if (
-          rect.x0 < x0 + 0.06 ||
-          rect.x1 > x1 - 0.06 ||
-          rect.z0 < z0 + 0.06 ||
-          rect.z1 > z1 - 0.06
+          rect.x0 < x0 + 0.05 ||
+          rect.x1 > x1 - 0.05 ||
+          rect.z0 < z0 + 0.05 ||
+          rect.z1 > z1 - 0.05
         ) {
           continue;
         }
@@ -436,7 +436,7 @@ export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
         if (blocks) {
           let clash = false;
           for (const placedRect of solidRects.values()) {
-            if (overlaps(rect, placedRect, 0.12)) {
+            if (overlaps(rect, placedRect, 0.1)) {
               clash = true;
               break;
             }
@@ -453,7 +453,7 @@ export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
               x1: p.x + p.halfX,
               z1: p.z + p.halfZ,
             };
-            if (overlaps(rect, pr, 0.05)) {
+            if (overlaps(rect, pr, 0.04)) {
               clash = true;
               break;
             }
@@ -487,11 +487,22 @@ export function generateFurnitureLayout(house: HouseDef): FurniturePlacement[] {
         };
         placements.push(placement);
         if (blocks) solidRects.set(placement.key, rect);
-        placed = true;
-        break;
+        return true;
       }
+      return false;
+    };
 
-      if (!placed) continue;
+    const plan = planForRoom(room.type, rng);
+    for (const item of plan) {
+      if (item.assetIds.some((id) => placeOne(id, item.surfaceOn))) continue;
+    }
+
+    // Fill pass: add extra pieces while the room still has space.
+    const roomCount = () => placements.filter((p) => p.roomId === room.id).length;
+    const pool = FILL_POOL[room.type] ?? FILL_POOL.study;
+    for (const assetId of pool) {
+      if (roomCount() >= 11) break;
+      placeOne(assetId);
     }
   }
 

@@ -1,0 +1,20 @@
+NAV {"ready":true,"progress":1,"walkable":10280,"main":9197,"reject":{"house":827,"noGround":13073,"yRange":516,"overhead":0},"playerCollider":0}
+FURN house-plaza 11
+FURN house-garden 8
+FURN house-teal 11
+FURN house-red 5
+FURN house-hall 44
+FURN house-north-wing 44
+FURN house-west-tower 22
+FURN house-east-tower 11
+FURN house-lodge 22
+FURN house-workshop 22
+FURN house-gallery 11
+FURN house-attic 11
+FURN house-cellar 22
+NPC {"plaza":"-30,1,8","skills":"142,12,-87","projects":"-66,23,-124","education":"102,2,39","achievements":"33,1,-85","contact":"15,0,74","courier":"88,-4,-36","watcher":"39,2,9","warden":"-59,12,-55","robot":"87,5,-100","knight":"-18,12,-100"}
+PAD pad-hall start 11.7 maxY 16.4 end -18.8,15.4,-37.0 trace -20.1,13.1,-37.0 g0 | -18.8,16.3,-37.0 g0 | -18.8,15.4,-37.0 g1
+PAD pad-academy start 12.4 maxY 14.9 end -56.6,12.5,-111.3 trace -56.0,14.1,-110.5 g0 | -56.4,14.2,-111.3 g1 | -56.6,12.5,-111.3 g1
+PAD pad-south-tower start 4.88 maxY 22.4 end 23.5,22.6,62.5 trace 23.8,8.6,67.1 g0 | 23.9,14.3,65.7 g0 | 23.7,21.2,63.4 g0
+PAD pad-high-tower start 17.12 maxY 34.7 end 115.0,26.0,-63.6 trace 115.3,17.5,-46.3 g1 | 115.0,34.0,-53.5 g0 | 115.0,26.0,-63.6 g1
+ERRORS []

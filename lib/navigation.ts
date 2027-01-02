@@ -164,6 +164,49 @@ export class NavGrid {
     return idx >= 0 && idx < this.state.length && this.state[idx] === 2;
   }
 
+  /** Exact walkable cell index containing an XZ point, or -1. */
+  walkableCellAt(x: number, z: number): number {
+    const idx = this.indexAt(x, z);
+    return this.isWalkable(idx) ? idx : -1;
+  }
+
+  /** Exact ground height under an XZ point, searching down from just above `refY`. */
+  groundAt(x: number, z: number, refY: number): number | null {
+    const startY = refY + 1.6;
+    const hit = this.cast({ x, y: startY, z }, { x: 0, y: -1, z: 0 }, 3.4);
+    if (hit === null) return null;
+    return startY - hit;
+  }
+
+  /** True when moving between two adjacent cells respects walls, gaps and step height. */
+  stepOpen(a: number, b: number): boolean {
+    if (a === b) return this.isWalkable(a);
+    if (!this.isWalkable(a) || !this.isWalkable(b)) return false;
+    const ca = this.cellOf(a);
+    const cb = this.cellOf(b);
+    const dx = cb.cx - ca.cx;
+    const dz = cb.cz - ca.cz;
+    if (Math.abs(dx) > 1 || Math.abs(dz) > 1) return false;
+    if (Math.abs(this.height[a] - this.height[b]) > MAX_STEP) return false;
+    if (dx !== 0 && dz !== 0) {
+      // Diagonal moves need both orthogonal neighbours open so NPCs never
+      // squeeze through the corner of a wall or over a void.
+      const a1 = ca.cz * this.cols + (ca.cx + dx);
+      const a2 = (ca.cz + dz) * this.cols + ca.cx;
+      if (
+        !this.isWalkable(a1) ||
+        !this.isWalkable(a2) ||
+        !this.edgeOpen(a, a1) ||
+        !this.edgeOpen(a1, b) ||
+        !this.edgeOpen(a, a2) ||
+        !this.edgeOpen(a2, b)
+      ) {
+        return false;
+      }
+    }
+    return this.edgeOpen(a, b);
+  }
+
   /** True when the XZ point lies inside (or very near) a house footprint. */
   private insideHouse(x: number, z: number): boolean {
     for (const h of this.houseBlockers) {
@@ -259,36 +302,38 @@ export class NavGrid {
     return true;
   }
 
-  /** Flood-fill the walkable cells connected to the spawn area (cheap grid adjacency). */
+  /**
+   * Split the walkable cells into connected regions using the same `stepOpen`
+   * adjacency as A* (height step, walls, gaps, diagonals). Only regions with
+   * at least MIN_COMPONENT_CELLS cells are used for NPC spawns and targets,
+   * so NPCs never start on a tiny isolated rooftop, pillar or ledge.
+   */
   private computeMainComponent(): void {
-    const seed = this.nearestWalkableIndex(0, -8, 6);
-    const component = new Set<number>();
-    if (seed >= 0) {
-      const queue: number[] = [seed];
-      component.add(seed);
-      const offsets = this.neighborOffsets();
-      for (let head = 0; head < queue.length; head += 1) {
-        const current = queue[head];
+    const MIN_COMPONENT_CELLS = 50;
+    const seen = new Uint8Array(this.state.length);
+    const offsets = this.neighborOffsets();
+    const valid: number[] = [];
+    for (const start of this.walkableList) {
+      if (seen[start]) continue;
+      const comp: number[] = [start];
+      seen[start] = 1;
+      for (let head = 0; head < comp.length; head += 1) {
+        const current = comp[head];
         const { cx, cz } = this.cellOf(current);
-        const hc = this.height[current];
         for (const [dx, dz] of offsets) {
           const nx = cx + dx;
           const nz = cz + dz;
           if (nx < 0 || nz < 0 || nx >= this.cols || nz >= this.rows) continue;
           const nIdx = nz * this.cols + nx;
-          if (component.has(nIdx) || !this.isWalkable(nIdx)) continue;
-          if (Math.abs(this.height[nIdx] - hc) > MAX_STEP) continue;
-          if (dx !== 0 && dz !== 0) {
-            const a = cz * this.cols + nx;
-            const b = nz * this.cols + cx;
-            if (!this.isWalkable(a) || !this.isWalkable(b)) continue;
-          }
-          component.add(nIdx);
-          queue.push(nIdx);
+          if (seen[nIdx] || !this.isWalkable(nIdx)) continue;
+          if (!this.stepOpen(current, nIdx)) continue;
+          seen[nIdx] = 1;
+          comp.push(nIdx);
         }
       }
+      if (comp.length >= MIN_COMPONENT_CELLS) valid.push(...comp);
     }
-    this.mainList = component.size > 0 ? [...component] : [...this.walkableList];
+    this.mainList = valid.length > 0 ? valid : [...this.walkableList];
   }
 
   private neighborOffsets(): [number, number, number][] {
@@ -311,6 +356,13 @@ export class NavGrid {
 
   edgeOpen(a: number, b: number): boolean {
     if (a === b) return true;
+    const ca = this.cellOf(a);
+    const cb = this.cellOf(b);
+    const dcx = cb.cx - ca.cx;
+    const dcz = cb.cz - ca.cz;
+    if (Math.abs(dcx) > 1 || Math.abs(dcz) > 1 || !this.isWalkable(a) || !this.isWalkable(b)) {
+      return false;
+    }
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const key = lo * 1e6 + hi;
@@ -370,6 +422,49 @@ export class NavGrid {
     return -1;
   }
 
+  private pointOf(idx: number): NavPoint {
+    const c = this.centerOf(idx);
+    return { x: c.x, y: this.height[idx], z: c.z };
+  }
+
+  /**
+   * Pick `count` spawn points spread evenly over the whole walkable map
+   * (farthest-point sampling over the reachable cells).
+   */
+  spreadPoints(count: number): NavPoint[] {
+    const list = this.mainList.length > 0 ? this.mainList : this.walkableList;
+    if (list.length === 0 || count <= 0) return [];
+    let state = (hashString("npc-spread") || 1) >>> 0;
+    const nextRand = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 4294967296;
+    };
+    const chosen: number[] = [list[Math.floor(nextRand() * list.length)]];
+    const result: NavPoint[] = [this.pointOf(chosen[0])];
+    while (result.length < count && chosen.length < list.length) {
+      let best = -1;
+      let bestDist = -1;
+      for (let sample = 0; sample < 500; sample += 1) {
+        const cand = list[Math.floor(nextRand() * list.length)];
+        const cc = this.centerOf(cand);
+        let minD = Infinity;
+        for (const c of chosen) {
+          const oc = this.centerOf(c);
+          const d = Math.hypot(cc.x - oc.x, cc.z - oc.z);
+          if (d < minD) minD = d;
+        }
+        if (minD > bestDist) {
+          bestDist = minD;
+          best = cand;
+        }
+      }
+      if (best < 0) break;
+      chosen.push(best);
+      result.push(this.pointOf(best));
+    }
+    return result;
+  }
+
   randomWalkablePoint(rng: () => number, awayFrom?: { x: number; z: number; minDist: number }): NavPoint | null {
     const list = this.mainList.length > 0 ? this.mainList : this.walkableList;
     if (list.length === 0) return null;
@@ -388,21 +483,20 @@ export class NavGrid {
   }
 
   private lineWalkable(ax: number, az: number, bx: number, bz: number): boolean {
+    if (this.walkableCellAt(ax, az) < 0 || this.walkableCellAt(bx, bz) < 0) return false;
     const dist = Math.hypot(bx - ax, bz - az);
-    const steps = Math.max(1, Math.ceil(dist / (this.cell * 0.5)));
-    let prevIdx = this.nearestWalkableIndex(ax, az, 1);
-    let prevY = prevIdx >= 0 ? this.height[prevIdx] : NaN;
+    // Sample well below half a cell so a straight shortcut can never jump over a
+    // blocked cell, wall or gap between samples.
+    const steps = Math.max(1, Math.ceil(dist / (this.cell * 0.25)));
+    let prevIdx = this.walkableCellAt(ax, az);
     for (let i = 1; i <= steps; i += 1) {
       const t = i / steps;
       const x = ax + (bx - ax) * t;
       const z = az + (bz - az) * t;
-      const idx = this.nearestWalkableIndex(x, z, 1);
+      const idx = this.walkableCellAt(x, z);
       if (idx < 0) return false;
-      const y = this.height[idx];
-      if (!Number.isNaN(prevY) && Math.abs(y - prevY) > MAX_STEP) return false;
-      if (prevIdx >= 0 && idx !== prevIdx && !this.edgeOpen(prevIdx, idx)) return false;
+      if (idx !== prevIdx && !this.stepOpen(prevIdx, idx)) return false;
       prevIdx = idx;
-      prevY = y;
     }
     return true;
   }
@@ -463,14 +557,7 @@ export class NavGrid {
         if (nx < 0 || nz < 0 || nx >= this.cols || nz >= this.rows) continue;
         const nIdx = nz * this.cols + nx;
         if (closed.has(nIdx) || !this.isWalkable(nIdx)) continue;
-        if (dx !== 0 && dz !== 0) {
-          // Diagonal moves need both orthogonal neighbours open.
-          const a = cz * this.cols + nx;
-          const b = nz * this.cols + cx;
-          if (!this.isWalkable(a) || !this.isWalkable(b)) continue;
-          if (!this.edgeOpen(current, a) || !this.edgeOpen(a, nIdx)) continue;
-        }
-        if (!this.edgeOpen(current, nIdx)) continue;
+        if (!this.stepOpen(current, nIdx)) continue;
         const tentative = currentG + cost;
         if (tentative < (gScore.get(nIdx) ?? Infinity)) {
           cameFrom.set(nIdx, current);

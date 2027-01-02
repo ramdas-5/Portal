@@ -126,6 +126,102 @@ const FLOOR_TOP = 0.05;
  */
 const PLAZA_YAW = 0.85521;
 
+/*
+ * Extra rooms found inside the larger real Skyloft buildings (central hall,
+ * academy wings, workshops, lodges). Each entry reuses the real walls/floor
+ * of the building (existingInterior) and only adds a floor overlay, light,
+ * furniture and colliders so no building on the map is empty.
+ * Bounds are world-space [x0, x1, z0, z1]; axis-aligned (yaw 0).
+ */
+type MapRoomSpec = [type: RoomType, x0: number, x1: number, z0: number, z1: number];
+
+function makeMapHouse(
+  id: string,
+  name: string,
+  accent: string,
+  cx: number,
+  cz: number,
+  floor: number,
+  top: number,
+  rooms: MapRoomSpec[],
+): HouseDef {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (const [, rx0, rx1, rz0, rz1] of rooms) {
+    x0 = Math.min(x0, rx0);
+    x1 = Math.max(x1, rx1);
+    z0 = Math.min(z0, rz0);
+    z1 = Math.max(z1, rz1);
+  }
+  const height = Math.max(2.4, top - floor);
+  return {
+    id,
+    name,
+    position: [cx, floor - FLOOR_TOP, cz],
+    yaw: 0,
+    width: x1 - x0,
+    depth: z1 - z0,
+    wallHeight: height,
+    wallThickness: 0.2,
+    door: { x: 0, width: 1.6, height: 2.2 },
+    partitions: [],
+    rooms: rooms.map(([type, rx0, rx1, rz0, rz1], i) => ({
+      id: `room-${i}`,
+      type,
+      bounds: [rx0 - cx, rz0 - cz, rx1 - cx, rz1 - cz] as [number, number, number, number],
+    })),
+    pets: [],
+    accent,
+    existingInterior: true,
+    ceilingHeight: height,
+    floorBounds: [x0 - cx, z0 - cz, x1 - cx, z1 - cz],
+    // Keep the whole floor usable: the entry ways already exist in the map.
+    doorClear: { x: 0, z: 9999, radius: 0.01 },
+  };
+}
+
+const MAP_HOUSES: HouseDef[] = [
+  makeMapHouse("house-hall", "Central Hall", "#f472b6", -0.7, -37.2, 17.1, 20.7, [
+    ["living", -12, -2, -48, -36],
+    ["study", -2, 8, -48, -36],
+    ["bedroom", -12, -2, -36, -24],
+    ["kitchen", -2, 8, -36, -24],
+  ]),
+  makeMapHouse("house-north-wing", "Academy North Wing", "#60a5fa", -34.1, -108, 4.6, 12.5, [
+    ["living", -42, -33, -118, -108],
+    ["study", -33, -24, -118, -108],
+    ["bedroom", -42, -33, -108, -98],
+    ["kitchen", -33, -24, -108, -98],
+  ]),
+  makeMapHouse("house-west-tower", "Academy West Tower", "#818cf8", -70.9, -66.8, 5, 12.4, [
+    ["study", -76, -71, -72, -62],
+    ["living", -71, -66, -72, -62],
+  ]),
+  makeMapHouse("house-east-tower", "Academy East Tower", "#a78bfa", -48.6, -69.1, 6, 12.4, [
+    ["study", -52, -46, -74, -64],
+  ]),
+  makeMapHouse("house-lodge", "Hill Lodge", "#fbbf24", -17.9, 42.7, 0, 3.6, [
+    ["living", -20, -16, 38, 43],
+    ["bedroom", -20, -16, 43, 48],
+  ]),
+  makeMapHouse("house-workshop", "Makers' Workshop", "#34d399", 44.3, -38.5, -0.6, 3.5, [
+    ["living", 40, 50, -46, -39],
+    ["study", 40, 50, -39, -32],
+  ]),
+  makeMapHouse("house-gallery", "Academy Gallery", "#38bdf8", -55.4, -89.6, 17.8, 23.2, [
+    ["study", -58, -52, -94, -86],
+  ]),
+  makeMapHouse("house-attic", "Academy Attic", "#c084fc", -44.9, -81.7, 12.4, 17.2, [
+    ["living", -48, -42, -84, -78],
+  ]),
+  makeMapHouse("house-cellar", "Plaza Cellar", "#f97316", -16.9, -62.3, -0.9, 4.0, [
+    ["study", -20, -14, -66, -62],
+    ["bedroom", -20, -14, -62, -58],
+  ]),
+];
+
 export const HOUSES: HouseDef[] = [
   {
     id: "house-plaza",
@@ -244,6 +340,7 @@ export const HOUSES: HouseDef[] = [
     doorCut: { back: 1.35, front: 3.72, padX: 0.08, padTop: 0.05, yMin: 0.055 },
     doorClear: { x: -1.8, z: 0.95, radius: 0.9 },
   },
+  ...MAP_HOUSES,
 ];
 
 export function getHouse(id: string): HouseDef | undefined {
