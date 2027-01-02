@@ -6,6 +6,7 @@ import { useThree } from "@react-three/fiber";
 import { RigidBody, TrimeshCollider } from "@react-three/rapier";
 import * as THREE from "three";
 import { WORLD } from "@/data/world";
+import { prepareBuildingGeometry } from "@/lib/buildingCuts";
 
 const EXCLUDED_FROM_COLLISION = new Set(WORLD.collisionExcludeNodes);
 
@@ -65,7 +66,12 @@ export function Building() {
   const gl = useThree((state) => state.gl);
   const scene = gltf.scene;
 
-  const collision = useMemo(() => buildCollisionGeometry(scene), [scene]);
+  const collision = useMemo(() => {
+    // Cut the real-house doorways/room cavity out of both the visible map
+    // meshes and the physics trimesh before it is handed to Rapier.
+    prepareBuildingGeometry(scene);
+    return buildCollisionGeometry(scene);
+  }, [scene]);
 
   useLayoutEffect(() => {
     const maxAnisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());

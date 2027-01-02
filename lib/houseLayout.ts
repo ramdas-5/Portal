@@ -26,7 +26,7 @@ function splitRun(
   to: number,
   doorAt: number | null,
   doorWidth: number,
-  doorHeight: number,
+  doorTop: number,
   totalHeight: number,
 ): { a: number; b: number; y0: number; y1: number }[] {
   if (doorAt === null) return [{ a: from, b: to, y0: 0, y1: totalHeight }];
@@ -35,15 +35,22 @@ function splitRun(
   const pieces: { a: number; b: number; y0: number; y1: number }[] = [];
   if (d0 - from > 0.01) pieces.push({ a: from, b: d0, y0: 0, y1: totalHeight });
   if (to - d1 > 0.01) pieces.push({ a: d1, b: to, y0: 0, y1: totalHeight });
-  if (totalHeight - doorHeight > 0.01) {
-    pieces.push({ a: d0, b: d1, y0: doorHeight, y1: totalHeight });
+  if (totalHeight - doorTop > 0.01) {
+    pieces.push({ a: d0, b: d1, y0: doorTop, y1: totalHeight });
   }
   return pieces;
 }
 
+/**
+ * Interior wall segments (with the main door opening) for houses whose
+ * interior is being carved out of the map. Existing rooms keep their own
+ * walls and return an empty list.
+ */
 export function buildWallSegments(house: HouseDef): WallSegment[] {
+  if (house.existingInterior) return [];
   const { width: W, depth: D, wallHeight: H, wallThickness: T } = house;
   const segments: WallSegment[] = [];
+  const doorTop = FLOOR_TOP + house.door.height;
 
   const addWallX = (
     z: number,
@@ -51,10 +58,9 @@ export function buildWallSegments(house: HouseDef): WallSegment[] {
     to: number,
     doorAt: number | null,
     doorWidth: number,
-    doorHeight: number,
     interior: boolean,
   ) => {
-    for (const piece of splitRun(from, to, doorAt, doorWidth, doorHeight, H)) {
+    for (const piece of splitRun(from, to, doorAt, doorWidth, doorTop, H)) {
       const len = piece.b - piece.a;
       segments.push({
         center: [(piece.a + piece.b) / 2, (piece.y0 + piece.y1) / 2, z],
@@ -70,10 +76,9 @@ export function buildWallSegments(house: HouseDef): WallSegment[] {
     to: number,
     doorAt: number | null,
     doorWidth: number,
-    doorHeight: number,
     interior: boolean,
   ) => {
-    for (const piece of splitRun(from, to, doorAt, doorWidth, doorHeight, H)) {
+    for (const piece of splitRun(from, to, doorAt, doorWidth, doorTop, H)) {
       const len = piece.b - piece.a;
       segments.push({
         center: [x, (piece.y0 + piece.y1) / 2, (piece.a + piece.b) / 2],
@@ -83,18 +88,24 @@ export function buildWallSegments(house: HouseDef): WallSegment[] {
     }
   };
 
-  // Exterior shell (south wall carries the main entrance).
-  addWallX(D / 2, -W / 2, W / 2, house.door.x, house.door.width, house.door.height, false);
-  addWallX(-D / 2, -W / 2, W / 2, null, 0, 0, false);
-  addWallZ(-W / 2, -D / 2, D / 2, null, 0, 0, false);
-  addWallZ(W / 2, -D / 2, D / 2, null, 0, 0, false);
+  // All walls sit just inside the map footprint so the carved exterior
+  // facade stays flush and visible outside.
+  const frontZ = D / 2 - T / 2 - 0.03;
+  const backZ = -D / 2 + T / 2;
+  const leftX = -W / 2 + T / 2;
+  const rightX = W / 2 - T / 2;
 
-  // Interior partition walls.
+  addWallX(frontZ, leftX - T / 2, rightX + T / 2, house.door.x, house.door.width, false);
+  addWallX(backZ, leftX - T / 2, rightX + T / 2, null, 0, false);
+  addWallZ(leftX, backZ - T / 2, frontZ + T / 2, null, 0, false);
+  addWallZ(rightX, backZ - T / 2, frontZ + T / 2, null, 0, false);
+
+  // Interior partition walls (none in the current real-house layouts).
   for (const p of house.partitions as PartitionDef[]) {
     if (p.axis === "x") {
-      addWallZ(p.at, p.from, p.to, p.doorAt, p.doorWidth, p.doorHeight, true);
+      addWallZ(p.at, p.from, p.to, p.doorAt, p.doorWidth, true);
     } else {
-      addWallX(p.at, p.from, p.to, p.doorAt, p.doorWidth, p.doorHeight, true);
+      addWallX(p.at, p.from, p.to, p.doorAt, p.doorWidth, true);
     }
   }
 
@@ -157,8 +168,11 @@ interface DoorClearance {
 }
 
 function collectDoorClearances(house: HouseDef): DoorClearance[] {
+  if (house.doorClear) {
+    return [{ x: house.doorClear.x, z: house.doorClear.z, r: house.doorClear.radius }];
+  }
   const list: DoorClearance[] = [
-    // Main entrance sits on the south wall: keep the inside landing free.
+    // Main entrance sits on the front wall: keep the inside landing free.
     { x: house.door.x, z: house.depth / 2 - 1.0, r: 1.2 },
   ];
   for (const p of house.partitions) {

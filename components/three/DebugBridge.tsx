@@ -97,10 +97,24 @@ export function DebugBridge() {
           jumpPadNonce: playerRuntime.jumpPadNonce,
           npcs: npcRuntime.positions,
           pets: petRuntime.positions,
-          furniture: HOUSES.map((house) => ({
-            id: house.id,
-            items: generateFurnitureLayout(house).map((p) => `${p.roomId}:${p.assetId}`),
-          })),
+          furniture: HOUSES.map((house) => {
+            const placements = generateFurnitureLayout(house);
+            return {
+              id: house.id,
+              items: placements.map((p) => `${p.roomId}:${p.assetId}`),
+              placements: placements.map((p) => ({
+                assetId: p.assetId,
+                x: +p.x.toFixed(2),
+                y: +p.y.toFixed(2),
+                z: +p.z.toFixed(2),
+                yaw: +p.yaw.toFixed(2),
+                halfX: +p.halfX.toFixed(2),
+                halfZ: +p.halfZ.toFixed(2),
+                height: +p.height.toFixed(2),
+                solid: p.solid,
+              })),
+            };
+          }),
           nav: {
             ready: navGrid.ready,
             progress: navGrid.progress,

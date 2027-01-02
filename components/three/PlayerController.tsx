@@ -6,6 +6,7 @@ import {
   CapsuleCollider,
   RigidBody,
   useBeforePhysicsStep,
+  useRapier,
   type RapierCollider,
   type RapierRigidBody,
 } from "@react-three/rapier";
@@ -248,6 +249,7 @@ export function PlayerController() {
 
 
   /* ----------------------------- physics --------------------------- */
+  const { rapier } = useRapier();
   const bodyRef = useRef<RapierRigidBody>(null);
   const colliderRef = useRef<RapierCollider>(null);
   const visualRef = useRef<THREE.Group>(null);
@@ -439,16 +441,47 @@ export function PlayerController() {
     const desired = { x: s.vx * dt, y: s.vy * dt, z: s.vz * dt };
     controller.computeColliderMovement(collider, desired);
     const corrected = controller.computedMovement();
-    const grounded = controller.computedGrounded();
+    let grounded = controller.computedGrounded();
 
     if (grounded && s.vy < 0) s.vy = 0;
     if (s.vy > 0 && corrected.y < desired.y - 0.0005) s.vy = 0;
     s.speed = Math.hypot(corrected.x, corrected.z) / dt;
-    s.grounded = grounded;
 
     const nextX = base.x + corrected.x;
-    const nextY = base.y + corrected.y;
+    let nextY = base.y + corrected.y;
     const nextZ = base.z + corrected.z;
+
+    // Ground safety net: if the controller ever lets the capsule dip through
+    // a walkable surface (steep trimesh seams, low frame rates, fast falls),
+    // pull the feet back up onto that surface instead of sinking underground.
+    if (s.vy <= 0.01) {
+      const rayStartY = base.y + 0.5;
+      const ray = new rapier.Ray(
+        { x: nextX, y: rayStartY, z: nextZ },
+        { x: 0, y: -1, z: 0 },
+      );
+      const hit = world.castRay(
+        ray,
+        5.0,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (candidate) =>
+          candidate.handle !== collider.handle && candidate.shape?.type !== 2,
+      );
+      if (hit) {
+        const groundY = rayStartY - hit.timeOfImpact;
+        if (nextY < groundY - 0.001) {
+          nextY = groundY;
+          if (s.vy < 0) s.vy = 0;
+          grounded = true;
+        }
+      }
+    }
+
+    s.grounded = grounded;
     body.setNextKinematicTranslation({ x: nextX, y: nextY, z: nextZ });
 
     /* ---------------- facing ---------------- */

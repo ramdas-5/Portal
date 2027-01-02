@@ -6,105 +6,130 @@ import { CuboidCollider, RigidBody } from "@react-three/rapier";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { FURNITURE, FURNITURE_SCALE, getPet, type PetDefinition } from "@/data/assets";
+import { FURNITURE, getPet, type PetDefinition } from "@/data/assets";
 import { HOUSES, type HouseDef, type HousePetDef, type RoomDef } from "@/data/houses";
-import { FLOOR_TOP, buildWallSegments, generateFurnitureLayout, type FurniturePlacement } from "@/lib/houseLayout";
+import {
+  FLOOR_TOP,
+  buildWallSegments,
+  generateFurnitureLayout,
+  type FurniturePlacement,
+} from "@/lib/houseLayout";
 import { petRuntime } from "@/lib/runtime";
 import { clamp, dampAngle, dampFactor } from "@/lib/utils";
 
 /* ------------------------------------------------------------------ */
-/*  Accessible houses                                                  */
-/*  Floors, walls (with door openings), roofs, parapets and furniture  */
-/*  are all fixed Rapier cuboid colliders, so the player can walk in,  */
-/*  move between rooms, stand on furniture and land on the rooftop.    */
+/*  Accessible real houses                                             */
+/*  These are the four buildings already in skyloft.glb. We never add  */
+/*  exterior shells or roofs: only the interior floor overlay, warm    */
+/*  lighting, furniture, pets and (for the carved Plaza Cottage) the   */
+/*  interior wall/ceiling lining are generated.                        */
 /* ------------------------------------------------------------------ */
 
-const WALL_COLOR = "#ded3bd";
-const PARTITION_COLOR = "#cfc2a9";
+const WALL_COLOR = "#e6d7b9";
+const CEILING_COLOR = "#f3ead8";
 const FLOOR_COLOR = "#8a6a4a";
-const ROOF_COLOR = "#46566b";
 const TRIM_COLOR = "#4a3324";
+const BEAM_COLOR = "#5a3c28";
 
-function HouseShell({ house, walls }: { house: HouseDef; walls: ReturnType<typeof buildWallSegments> }) {
-  const roofTop = house.wallHeight + 0.24;
-  const parapetH = 0.32;
-  const parapetT = 0.16;
+function InteriorDetails({ house, walls }: { house: HouseDef; walls: ReturnType<typeof buildWallSegments> }) {
+  const floorRects = [house.floorBounds, ...(house.floorPatches ?? [])];
+  const room = house.rooms[0];
+  const roomCx = room ? (room.bounds[0] + room.bounds[2]) / 2 : 0;
+  const roomCz = room ? (room.bounds[1] + room.bounds[3]) / 2 : 0;
+
+  const ceilingY = house.ceilingHeight;
+  const hangY = Math.min(ceilingY - 0.35, 2.75);
+  const cordLength = Math.max(0.12, ceilingY - hangY);
+  const frame = house.door.frame;
   const W = house.width;
   const D = house.depth;
 
-  const parapets: { pos: [number, number, number]; half: [number, number, number] }[] = [
-    { pos: [0, roofTop + parapetH / 2, -D / 2 - 0.07], half: [W / 2 + 0.15, parapetH / 2, parapetT / 2] },
-    { pos: [0, roofTop + parapetH / 2, D / 2 + 0.07], half: [W / 2 + 0.15, parapetH / 2, parapetT / 2] },
-    { pos: [-W / 2 - 0.07, roofTop + parapetH / 2, 0], half: [parapetT / 2, parapetH / 2, D / 2 + 0.15] },
-    { pos: [W / 2 + 0.07, roofTop + parapetH / 2, 0], half: [parapetT / 2, parapetH / 2, D / 2 + 0.15] },
-  ];
-
   return (
     <>
-      {/* floor slab (top sits 5 cm above the terrain so grass never pokes through) */}
-      <mesh position={[0, -0.075, 0]} receiveShadow>
-        <boxGeometry args={[W, 0.25, D]} />
-        <meshStandardMaterial color={FLOOR_COLOR} roughness={0.85} />
-      </mesh>
-      {/* foundation skirt */}
-      <mesh position={[0, -0.55, 0]}>
-        <boxGeometry args={[W + 0.2, 0.7, D + 0.2]} />
-        <meshStandardMaterial color="#8d8778" roughness={1} />
-      </mesh>
-      {/* roof slab (top at local y = roofTop) */}
-      <mesh position={[0, house.wallHeight + 0.12, 0]} castShadow receiveShadow>
-        <boxGeometry args={[W + 0.3, 0.24, D + 0.3]} />
-        <meshStandardMaterial color={ROOF_COLOR} roughness={0.9} />
-      </mesh>
-      {/* parapets */}
-      {parapets.map((p, i) => (
-        <mesh key={i} position={p.pos} castShadow receiveShadow>
-          <boxGeometry args={[p.half[0] * 2, p.half[1] * 2, p.half[2] * 2]} />
-          <meshStandardMaterial color="#586a80" roughness={0.9} />
-        </mesh>
-      ))}
-      {/* wall segments */}
-      {walls.map((seg, i) => (
-        <mesh key={i} position={seg.center} castShadow receiveShadow>
-          <boxGeometry args={[seg.half[0] * 2, seg.half[1] * 2, seg.half[2] * 2]} />
-          <meshStandardMaterial color={seg.interior ? PARTITION_COLOR : WALL_COLOR} roughness={0.92} />
-        </mesh>
-      ))}
-      {/* door frame trim (main entrance) */}
-      {[-1, 1].map((side) => (
+      {/* flat interior floor overlays (also bridge gaps in the real rooms) */}
+      {floorRects.map(([fx0, fz0, fx1, fz1], index) => (
         <mesh
-          key={side}
-          position={[
-            house.door.x + side * (house.door.width / 2 + 0.05),
-            house.door.height / 2,
-            D / 2 + 0.02,
-          ]}
+          key={`floor-${index}`}
+          position={[(fx0 + fx1) / 2, FLOOR_TOP - 0.02, (fz0 + fz1) / 2]}
+          receiveShadow
         >
-          <boxGeometry args={[0.14, house.door.height, 0.32]} />
-          <meshStandardMaterial color={TRIM_COLOR} roughness={0.8} />
+          <boxGeometry args={[fx1 - fx0, 0.04, fz1 - fz0]} />
+          <meshStandardMaterial color={FLOOR_COLOR} roughness={0.86} />
         </mesh>
       ))}
-      <mesh position={[house.door.x, house.door.height + 0.07, D / 2 + 0.02]}>
-        <boxGeometry args={[house.door.width + 0.24, 0.16, 0.32]} />
-        <meshStandardMaterial color={TRIM_COLOR} roughness={0.8} />
+
+      {!house.existingInterior && (
+        <>
+
+          {/* interior wall lining for the carved Plaza Cottage */}
+          {walls.map((seg, i) => (
+            <mesh key={`wall-${i}`} position={seg.center} castShadow receiveShadow>
+              <boxGeometry args={[seg.half[0] * 2, seg.half[1] * 2, seg.half[2] * 2]} />
+              <meshStandardMaterial color={WALL_COLOR} roughness={0.93} />
+            </mesh>
+          ))}
+          {/* ceiling slab & timber beams; the slab stops short of the facade */}
+          <mesh position={[0, house.wallHeight + 0.05, -0.04]} receiveShadow>
+            <boxGeometry args={[W, 0.1, D - 0.08]} />
+            <meshStandardMaterial color={CEILING_COLOR} roughness={0.94} />
+          </mesh>
+          {[-0.85, 0.05, 0.95].map((z) => (
+            <mesh key={`beam-${z}`} position={[0, house.wallHeight - 0.02, z]} castShadow>
+              <boxGeometry args={[W - 0.22, 0.12, 0.14]} />
+              <meshStandardMaterial color={BEAM_COLOR} roughness={0.9} />
+            </mesh>
+          ))}
+        </>
+      )}
+
+      {/* timber door reveal around each carved entrance */}
+      {frame &&
+        [-1, 1].map((side) => (
+          <mesh
+            key={`post-${side}`}
+            position={[
+              house.door.x + side * (house.door.width / 2 + 0.07),
+              FLOOR_TOP + house.door.height / 2,
+              (frame.back + frame.front) / 2,
+            ]}
+            castShadow
+          >
+            <boxGeometry args={[0.14, house.door.height, frame.front - frame.back]} />
+            <meshStandardMaterial color={TRIM_COLOR} roughness={0.82} />
+          </mesh>
+        ))}
+      {frame && (
+        <mesh
+          position={[
+            house.door.x,
+            FLOOR_TOP + house.door.height + 0.08,
+            (frame.back + frame.front) / 2,
+          ]}
+          castShadow
+        >
+          <boxGeometry args={[house.door.width + 0.28, 0.16, frame.front - frame.back]} />
+          <meshStandardMaterial color={TRIM_COLOR} roughness={0.82} />
+        </mesh>
+      )}
+
+      {/* pendant lamp + warm light */}
+      <mesh position={[roomCx, hangY + cordLength / 2, roomCz]}>
+        <cylinderGeometry args={[0.012, 0.012, cordLength, 6]} />
+        <meshStandardMaterial color="#2c2118" roughness={0.8} />
       </mesh>
-      {/* warm windows on the side walls */}
-      {[-1, 1].map((side) => (
-        <mesh key={side} position={[side * (W / 2 + 0.02), 1.55, -D / 4]}>
-          <boxGeometry args={[0.07, 1.0, 1.1]} />
-          <meshStandardMaterial color="#ffe7b3" emissive="#ffca7a" emissiveIntensity={0.9} roughness={0.4} />
-        </mesh>
-      ))}
-      {/* ceiling lamp + warm interior light */}
-      <mesh position={[0, house.wallHeight - 0.08, 0]}>
-        <boxGeometry args={[0.7, 0.08, 0.7]} />
-        <meshStandardMaterial color="#fff3d6" emissive="#ffd9a0" emissiveIntensity={1.6} />
+      <mesh position={[roomCx, hangY, roomCz]}>
+        <cylinderGeometry args={[0.09, 0.2, 0.18, 12]} />
+        <meshStandardMaterial color="#f7e3b5" emissive="#ffca7a" emissiveIntensity={1.2} roughness={0.5} />
+      </mesh>
+      <mesh position={[roomCx, hangY - 0.11, roomCz]}>
+        <sphereGeometry args={[0.075, 10, 8]} />
+        <meshStandardMaterial color="#fff4d8" emissive="#ffd9a0" emissiveIntensity={2.2} />
       </mesh>
       <pointLight
-        position={[0, house.wallHeight - 0.5, 0]}
-        color="#ffddb0"
-        intensity={12}
-        distance={14}
+        position={[roomCx, hangY - 0.22, roomCz]}
+        color="#ffd8a8"
+        intensity={9}
+        distance={11}
         decay={1.7}
       />
     </>
@@ -135,7 +160,7 @@ function FurniturePiece({ placement, assetId }: { placement: FurniturePlacement;
     wrapper.add(root);
     root.scale.setScalar(placement.scale);
     return { scene: wrapper, offsetY: -bounds.min.y * placement.scale };
-  }, [gltf, placement.scale, asset.slot]);
+  }, [gltf, placement.scale, asset.id]);
 
   return (
     <primitive
@@ -204,7 +229,6 @@ function Pet({
     return { mixer: newMixer, actions: { idle, walk, run } };
   }, [model, gltf]);
 
-  // Restart clips on mount / after React StrictMode's dev cleanup cycle.
   useEffect(() => {
     for (const key of ["idle", "walk", "run"] as const) {
       const action = actions[key];
@@ -346,7 +370,7 @@ function Pet({
   if (!model || !asset) return null;
 
   return (
-    <group ref={groupRef} visible={false}>
+    <group ref={groupRef}>
       <primitive object={model} />
     </group>
   );
@@ -357,11 +381,9 @@ function Pet({
 function House({ house }: { house: HouseDef }) {
   const walls = useMemo(() => buildWallSegments(house), [house]);
   const furniture = useMemo(() => generateFurnitureLayout(house), [house]);
-  const roofTop = house.wallHeight + 0.24;
   const W = house.width;
   const D = house.depth;
-  const parapetH = 0.32;
-  const parapetT = 0.16;
+  const floorRects = [house.floorBounds, ...(house.floorPatches ?? [])];
 
   const roomById = useMemo(
     () => Object.fromEntries(house.rooms.map((room) => [room.id, room])),
@@ -376,24 +398,49 @@ function House({ house }: { house: HouseDef }) {
       rotation={[0, house.yaw, 0]}
       name={`house-${house.id}`}
     >
-      {/* floor (top at local y = 0.05, matching the visual slab) */}
-      <CuboidCollider args={[W / 2, 0.125, D / 2]} position={[0, -0.075, 0]} friction={1} />
-      {/* roof */}
-      <CuboidCollider args={[W / 2 + 0.15, 0.12, D / 2 + 0.15]} position={[0, house.wallHeight + 0.12, 0]} friction={1} />
-      {/* parapets */}
-      <CuboidCollider args={[W / 2 + 0.15, parapetH / 2, parapetT / 2]} position={[0, roofTop + parapetH / 2, -D / 2 - 0.07]} />
-      <CuboidCollider args={[W / 2 + 0.15, parapetH / 2, parapetT / 2]} position={[0, roofTop + parapetH / 2, D / 2 + 0.07]} />
-      <CuboidCollider args={[parapetT / 2, parapetH / 2, D / 2 + 0.15]} position={[-W / 2 - 0.07, roofTop + parapetH / 2, 0]} />
-      <CuboidCollider args={[parapetT / 2, parapetH / 2, D / 2 + 0.15]} position={[W / 2 + 0.07, roofTop + parapetH / 2, 0]} />
-      {/* walls */}
-      {walls.map((seg, i) => (
+      {/* flat floor colliders (top at local y = FLOOR_TOP) */}
+      {floorRects.map(([fx0, fz0, fx1, fz1], index) => (
         <CuboidCollider
-          key={`wall-${i}`}
-          args={[seg.half[0], seg.half[1], seg.half[2]]}
-          position={seg.center}
+          key={`floor-${index}`}
+          args={[(fx1 - fx0) / 2, 0.02, (fz1 - fz0) / 2]}
+          position={[(fx0 + fx1) / 2, FLOOR_TOP - 0.02, (fz0 + fz1) / 2]}
           friction={1}
         />
       ))}
+      {house.floorCatch && (
+        <CuboidCollider
+          args={[
+            (house.floorCatch[2] - house.floorCatch[0]) / 2,
+            0.02,
+            (house.floorCatch[3] - house.floorCatch[1]) / 2,
+          ]}
+          position={[
+            (house.floorCatch[0] + house.floorCatch[2]) / 2,
+            FLOOR_TOP - 0.02,
+            (house.floorCatch[1] + house.floorCatch[3]) / 2,
+          ]}
+          friction={1}
+        />
+      )}
+      {!house.existingInterior && (
+        <>
+          {/* interior wall colliders */}
+          {walls.map((seg, i) => (
+            <CuboidCollider
+              key={`wall-${i}`}
+              args={[seg.half[0], seg.half[1], seg.half[2]]}
+              position={seg.center}
+              friction={1}
+            />
+          ))}
+          {/* ceiling collider (same depth as the ceiling slab) */}
+          <CuboidCollider
+            args={[W / 2, 0.05, (D - 0.08) / 2]}
+            position={[0, house.wallHeight + 0.05, -0.04]}
+            friction={1}
+          />
+        </>
+      )}
       {/* furniture colliders */}
       {furniture
         .filter((p) => p.solid && p.height > 0.12)
@@ -406,8 +453,8 @@ function House({ house }: { house: HouseDef }) {
           />
         ))}
 
-      <group position={[0, 0, 0]} rotation={[0, 0, 0]}>
-        <HouseShell house={house} walls={walls} />
+      <group position={[0, 0, 0]}>
+        <InteriorDetails house={house} walls={walls} />
         {furniture.map((placement) => (
           <FurniturePiece key={placement.key} placement={placement} assetId={placement.assetId} />
         ))}
@@ -424,15 +471,6 @@ function House({ house }: { house: HouseDef }) {
             />
           );
         })}
-        {/* rooftop detail: a small potted plant and lantern near the back edge */}
-        <mesh position={[W / 2 - 0.7, roofTop + 0.02, -D / 2 + 0.7]} castShadow>
-          <cylinderGeometry args={[0.14, 0.11, 0.4, 8]} />
-          <meshStandardMaterial color="#8b5e3c" roughness={0.9} />
-        </mesh>
-        <mesh position={[W / 2 - 0.7, roofTop + 0.45, -D / 2 + 0.7]} castShadow>
-          <sphereGeometry args={[0.28, 10, 8]} />
-          <meshStandardMaterial color="#3f7d4a" roughness={0.9} />
-        </mesh>
       </group>
     </RigidBody>
   );
@@ -447,4 +485,3 @@ export function Houses() {
     </>
   );
 }
-

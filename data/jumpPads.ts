@@ -5,6 +5,11 @@ import type { Vec3 } from "@/types";
 /*  Walking onto a pad applies an upward velocity impulse (plus a      */
 /*  small forward push toward the rooftop). The player travels through */
 /*  the air under normal gravity — no teleporting.                     */
+/*                                                                     */
+/*  Each pad sits on the ground beside one of the four real Skyloft    */
+/*  houses and launches the player onto that building's roof.          */
+/*  Positions / velocities were verified against the map collision     */
+/*  trimesh with the largest character capsule.                        */
 /* ------------------------------------------------------------------ */
 
 export interface JumpPadDefinition {
@@ -29,50 +34,50 @@ export interface JumpPadDefinition {
 export const JUMP_PADS: JumpPadDefinition[] = [
   {
     id: "pad-plaza",
-    position: [-17, 11.74, -17],
+    position: [-23, 1.3, 1],
     radius: 1.0,
-    launchVelocity: 18,
-    // Toward the Plaza Cottage roof (centre -18, -11).
-    forward: [-0.16, 0.99],
-    forwardSpeed: 5,
+    launchVelocity: 31,
+    // Plaza Cottage: launch north from the plaza below onto the flat roof.
+    forward: [0, -1],
+    forwardSpeed: 7,
     cooldown: 0.8,
     target: "Plaza Cottage roof",
     color: "#5ee7ff",
   },
   {
-    id: "pad-makers",
-    position: [11, 0, 67],
-    radius: 1.0,
-    launchVelocity: 18,
-    // Toward the Makers' House roof (centre 11, 61).
-    forward: [0, -1],
-    forwardSpeed: 5,
-    cooldown: 0.8,
-    target: "Makers' House roof",
-    color: "#a78bfa",
-  },
-  {
-    id: "pad-academy",
-    position: [-42, 12.38, -114],
-    radius: 1.0,
-    launchVelocity: 18,
-    // Toward the Academy House roof (centre -42, -108).
-    forward: [0, 1],
-    forwardSpeed: 5,
-    cooldown: 0.8,
-    target: "Academy House roof",
-    color: "#fbbf24",
-  },
-  {
     id: "pad-garden",
-    position: [72, -1.42, 49.5],
+    position: [88, -1.41, 41],
     radius: 1.0,
-    launchVelocity: 17.5,
-    // Toward the Garden Lodge roof (centre 72, 44).
-    forward: [0, -1],
-    forwardSpeed: 5,
+    launchVelocity: 28.5,
+    // Garden Study: launch north-west from the garden courtyard onto the roof.
+    forward: [-0.625, -0.781],
+    forwardSpeed: 7.2,
     cooldown: 0.8,
-    target: "Garden Lodge roof",
+    target: "Garden Study roof",
     color: "#34d399",
+  },
+  {
+    id: "pad-teal",
+    position: [88.5, 4.69, -11.5],
+    radius: 1.0,
+    launchVelocity: 27.5,
+    // Terrace Study: launch east from the Artisan's Terrace onto the round roof.
+    forward: [0.9566, 0.2917],
+    forwardSpeed: 9.2,
+    cooldown: 0.8,
+    target: "Terrace Study roof",
+    color: "#2dd4bf",
+  },
+  {
+    id: "pad-red",
+    position: [45, 1.25, -39.5],
+    radius: 1.0,
+    launchVelocity: 30,
+    // Round Hill House: launch east from the plaza path onto its domed roof.
+    forward: [0.9975, 0.0704],
+    forwardSpeed: 7.6,
+    cooldown: 0.8,
+    target: "Round Hill House roof",
+    color: "#f87171",
   },
 ];

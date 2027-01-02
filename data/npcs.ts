@@ -64,28 +64,11 @@ export const npcQuestions: NpcQuestion[] = [
     id: "houses",
     question: "Can I go inside the houses?",
     answer:
-      "Yes. Every house on the island has open doorways, real rooms, furniture, beds and pets. Walk straight through the front door. Stand on a glowing jump pad to launch onto the roof.",
+      "Yes. The four real houses around the island have open doorways, furnished rooms and pets. Walk straight through the door. Stand on a glowing jump pad beside a house to launch onto its roof.",
   },
 ];
 
 export const npcs: NpcDefinition[] = [
-  {
-    id: "npc-ramdas",
-    name: "Ramdas",
-    role: "Full Stack Developer",
-    characterId: "blocky-a",
-    speed: 2.1,
-    runSpeed: 4.2,
-    greeting: "Hello! I'm Ramdas. Ask me anything about my work.",
-    questions: [
-      {
-        id: "about-house",
-        question: "What is in the houses?",
-        answer:
-          "Each house has its own layout: bedrooms with beds and wardrobes, living rooms with sofas, kitchens and studies. Some have pets too. Try the jump pads to reach the roofs.",
-      },
-    ],
-  },
   {
     id: "npc-plaza",
     name: "Mira",
